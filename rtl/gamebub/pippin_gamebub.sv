@@ -289,28 +289,24 @@ module pippin_gamebub #(
 	wire clock_ok = clock_secs != 32'd0;
 
 	// ---------------------------------------------------------------------
-	// Input: the pad is the AppleJack (Pippin_adb's joy: MiSTer's
-	// joystick_0, {Square, Diamond, Circle, R, L, Yellow, Blue, Red, Green,
-	// up, down, left, right})
+	// Input: the pad is the AppleJack (gb_pad: the buttons, trackball mode
+	// on Start + Select, Diamond on L + R)
 	// ---------------------------------------------------------------------
-	wire [15:0] joystick_0 = {
-		3'd0,
-		input_buttons_select,   // 12 Square
-		1'b0,                   // 11 Diamond
-		input_buttons_start,    // 10 Circle
-		input_buttons_r,        // 9  R shoulder
-		input_buttons_l,        // 8  L shoulder
-		input_buttons_y,        // 7  Yellow
-		input_buttons_x,        // 6  Blue
-		input_buttons_b,        // 5  Red
-		input_buttons_a,        // 4  Green
-		input_buttons_up,       // 3
-		input_buttons_down,     // 2
-		input_buttons_left,     // 1
-		input_buttons_right     // 0
-	};
-	// {stick moves pointer, controller 5 (AppleJack), right stick, left stick, buttons}
-	wire [51:0] joy  = {1'b0, 3'd5, 16'd0, 16'd0, joystick_0};
+	wire [15:0] joystick_0, ball_stick;
+	gb_pad pad (
+		.clk      (clk_mem),
+		.b_a      (input_buttons_a),     .b_b     (input_buttons_b),
+		.b_x      (input_buttons_x),     .b_y     (input_buttons_y),
+		.b_up     (input_buttons_up),    .b_down  (input_buttons_down),
+		.b_left   (input_buttons_left),  .b_right (input_buttons_right),
+		.b_l      (input_buttons_l),     .b_r     (input_buttons_r),
+		.b_start  (input_buttons_start), .b_select(input_buttons_select),
+		.joystick (joystick_0),
+		.stick    (ball_stick),
+		.ball_mode()
+	);
+	// {stick moves pointer, controller 5 (AppleJack), right stick, left stick (the trackball), buttons}
+	wire [51:0] joy  = {1'b0, 3'd5, 16'd0, ball_stick, joystick_0};
 	wire [32:0] joy2 = 33'd0;            // no second AppleJack
 
 	// ---------------------------------------------------------------------

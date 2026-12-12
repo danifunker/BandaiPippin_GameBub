@@ -144,11 +144,15 @@ Another disc is chosen in the menu, which restarts the Pippin with it.
 
 ## 7. Input and audio
 
-* Pad: the Game Bub's buttons go to the MiSTer `joy` bits that `Pippin_adb`
-  maps to the AppleJack: the d-pad, A/B/X/Y as the AppleJack's four buttons,
-  L/R as its shoulder buttons, Start as Start. A second AppleJack is possible
-  on the dock. A pointer mode on the pad (as the Mac LC port's
-  `gb_pad_input`) moves the AppleJack's own trackball.
+* Pad (`rtl/gamebub/gb_pad.sv`, done 2026-12-12): the Game Bub's buttons
+  are the AppleJack (Pippin_adb's `joy`): the d-pad, A/B/X/Y as Green, Red,
+  Blue, Yellow, L/R as the shoulder buttons, Start as Circle, Select as
+  Square, L + R together as Diamond. Start + Select together switch
+  trackball mode, where the d-pad moves the AppleJack's trackball (slow at
+  first, full speed after half a second) and A (Green) clicks. Start or
+  Select alone reaches the Pippin 60 ms late, so the combination never sends
+  a stray Circle or Square. `sim/pad/run.sh` checks it. A second AppleJack
+  is possible on the dock.
 * Eject and insert disc: the framework's menu (done). Settings: RAM size, video out
   (NTSC, VGA or PAL: the console's switch), saves immediately or at shut down.
 * Audio: AWACS plus CD audio, mixed, to the framework's 48 kHz.
