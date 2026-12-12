@@ -1,0 +1,58 @@
+rtl/pippin/ is imported by scripts/import_pippin.py - do not edit it by hand.
+Change the MiSTer source (or the patches in the script) and re-import.
+
+source: ..\BandaiPippin_MiSTer
+commit: edcb91a3016db667684acd3971a8130e2a9bc4f9
+
+order:
+  DSPPC603_pkg.sv
+  DSPPC603_decode.sv
+  DSPPC603_alu.sv
+  DSPPC603_mul.sv
+  DSPPC603_div.sv
+  DSPPC603_int_unit.sv
+  DSPPC603_lzc.sv
+  DSPPC603_fpu.sv
+  DSPPC603_mem_unit.sv
+  DSPPC603_mmu.sv
+  DSPPC603_cache_ram.sv
+  DSPPC603_cache.sv
+  DSPPC603_memcdc.sv
+  DSPPC603_fpscr.sv
+  DSPPC603_seq.sv
+  DSPPC603_perf.sv
+  DSPPC603.sv
+  Pippin_pkg.sv
+  Pippin_pcicfg.sv
+  Pippin_vramwc.sv
+  Pippin_escc.sv
+  Pippin_swim3.sv
+  Pippin_fdblk.sv
+  Pippin_dbdma.sv
+  Pippin_awacs.sv
+  Pippin_mace.sv
+  Pippin_enet.sv
+  Pippin_ddrarb.sv
+  Pippin_trace.sv
+  Pippin_nvsave.sv
+  Pippin_mesh.sv
+  Pippin_scsibus.sv
+  Pippin_cdaudio.sv
+  Pippin_scsidisk.sv
+  Pippin_sc53c94.sv
+  Pippin_radacal.sv
+  Pippin_athens.sv
+  Pippin_control.sv
+  Pippin_flash.sv
+  Pippin_taos.sv
+  Pippin_taosvideo.sv
+  Pippin_video.sv
+  Pippin_gc.sv
+  Pippin_bootrom.sv
+  Pippin_hc05.sv
+  Pippin_cudarom.sv
+  Pippin_cuda.sv
+  Pippin_adb.sv
+  Pippin_machine.sv
+  Pippin_l2.sv
+  Pippin_system.sv
