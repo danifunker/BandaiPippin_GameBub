@@ -1,0 +1,165 @@
+# Bandai Pippin on Game Bub: port plan
+
+The Pippin core of `../BandaiPippin_MiSTer` (the DSPPC603 CPU and the Pippin's
+chips) on the Game Bub rev 4. The approach is the Mac LC port's
+(`../MacLC_GameBub`): the machine is imported unchanged except for listed
+patches, and a thin Game Bub layer (`rtl/gamebub/`) goes around it. The
+picture follows the Minimig port (`apolkosnik/Minimig_GameBub`), which shows
+more than the framework's own frame buffers can hold.
+
+## 1. Decisions (2026-12-12)
+
+| | |
+|---|---|
+| Machine | The Pippin first, the Performa 6200 later. The 7300 was dropped: at ~63 MHz on this FPGA it runs at half a real 604/120, and a core should run at its machine's speed |
+| CPU clock | 66.67 MHz, the Pippin's own. The fit meets it with +0.37 ns (`syn/fit/README.md`) |
+| CPU sizes | The 603's 8 KB two-way caches, BTB and indirect target table of 512 entries (`BTB_BITS=9`, `ITT_BITS=9`) |
+| Picture | 640 x 480, one to one on the 800 x 480 panel, kept by the core in two frames of its own (framework patches, section 4) |
+| Framework | v1.1.0 (`ea5a519`) with the Minimig port's five patches in `patches/framework/`, applied by `tools/patch_framework.sh` |
+| Licence | GPL-3.0-or-later. The machine is GPL-2.0-or-later (as the 7300 core), the Minimig patches and any code taken from that port are GPL-3.0-or-later, and the framework is used modified under its GPL-2.0-or-later option |
+| Repository | Local only until further along: no push |
+
+## 2. Budget
+
+The machine alone, post-route (`syn/fit/`): 43.2k LUTs, 65 block RAM tiles,
+CPU timing met at 66.67 MHz. The whole core is estimated at ~54k LUTs (86 %)
+and ~97 of 135 tiles. That is the machine, ~9.7k LUTs of framework and glue
+from the Mac LC port, and a frame store of about 1.5k LUTs and 24 tiles.
+
+The save flash is 32 of the machine's tiles (128 KB in block RAM, as on
+MiSTer). It stays there unless block RAM runs short. It could then move to
+SDRAM chip 1 behind a small cache.
+
+## 3. Clocks
+
+One MMCM from the board's 50 MHz, VCO 800 MHz (x16):
+
+| Output | Divide | Frequency | Use |
+|---|---|---|---|
+| CPU | 12 | 66.67 MHz | `clk`: DSPPC603 and the machine |
+| Memory, system | 8 | 100 MHz | `clk_b`: SDRAM, VRAM, disks, video scan-out. It is also the framework's system clock, because the machine's picture and block devices already run in it |
+| SPI | 5 | 160 MHz | MCU link (at least 160 MHz) |
+| Display | N | ~29.6 MHz (N = 27) | Panel. Chosen from the framework's range for the frame period, as Minimig does |
+
+Risk: the framework has run at 28-33 MHz system clocks in the cores seen so
+far. If 100 MHz does not close timing, the fallback is a 50 MHz system clock
+with the video and block-device ports crossed over.
+
+## 4. Picture: the core keeps its frames
+
+The framework's own frame buffers are block RAM, two frames at the core's
+size. At 640 x 480 x 8 bits they need ~150 tiles, more than the chip has. The
+Minimig patches solve this:
+
+* `0005-own-frames`: the framework builds no frame buffers. It still reads
+  `dataEnable`, `hblank` and `vblank`, decides which of two frames is
+  written (`frames.write`, `frames.drop`) and which is shown, and tells the
+  core (`external.frame`).
+* `0003-external-picture`: the framework names each pixel shown (`external.x`,
+  `.y`), and the core answers with its 24-bit colour `externalLatency` = 12
+  clocks later. On the panel, which is a rotated panel scanned in columns of
+  the landscape picture, `x` stays constant through a scan line and `y`
+  counts the rows.
+* `0001`, `0002`, `0004`: per-direction scaling, 720p HDMI and fitting
+  across. These come with the set; `0003` and `0005` are written on top of
+  them.
+
+The frame store (`gb_fb`, new; Minimig's `gb_fb.sv` is the reference):
+
+* Two frames of 640 x 480 at 8 bits a pixel: 614,400 bytes. The 512 KiB SRAM
+  holds 524,288 of them and block RAM the other 90,112 (~20 tiles).
+* Two frames are required. The panel is read in columns while the Pippin
+  draws rows, so one frame shown while being written would tear diagonally.
+* The column a panel scan line needs (480 pixels) is read from the SRAM
+  ahead into a line buffer, between the writes of the picture coming in.
+  HDMI reads rows the same way.
+* Colour: in the Pippin's 8-bit modes the store keeps each pixel's CLUT
+  index. A copy of Taos's CLUT at the output gives the exact 24-bit colour.
+  This needs Taos's pre-CLUT index brought out of `Pippin_taosvideo`, an
+  import patch. In the 16-bit (thousands) mode the store keeps RGB 3-3-2
+  with an ordered dither, and a per-frame flag says which. **The first
+  version** stores dithered 3-3-2 from the 24-bit output in every mode, with
+  no patch.
+* Interlace: the core's progressive mode (`vid_progressive`) gives all 480
+  lines each frame. NTSC and PAL both show 640 x 480.
+
+## 5. Memory
+
+`SdramV0(chips = 2)`: the two 32 MiB chips share one bus and differ only in
+chip select. `Pippin_sdram` already drives two ranks on one bus, for the
+MiSTer 128 MB board, with rank = offset bit 26. One controller serves both
+chips, with `cs = {~nCS, nCS}`.
+
+| Where | What |
+|---|---|
+| Chip 0 (rank 0), 0-32 MB | Pippin RAM (5, 13 or 21 MB) from 0; the 4 MB ROM at the top (`rom_at`), loaded by the host through the controller's upload port |
+| Chip 1 (rank 1), 64-96 MB | Taos VRAM (1 MB), the machine's `ddr_*` port, through an adapter |
+| SRAM, 512 KiB | The frame store (section 4) |
+| Block RAM | The save flash (128 KB), Grand Central's NVRAM (8 KB), the caches' tags, line buffers |
+
+Two clients share the controller: the CPU's line port (`b_*`, 32-byte lines
+from `DSPPC603_memcdc`) and the VRAM's `ddr_*` (64-bit beats, bursts from
+`Pippin_ddrarb`). A `gb_sdram_arb` turns a `ddr_*` burst into line requests
+and gives the CPU priority except while the video's line fetch is due. The
+VRAM scan-out reads about 18 MB/s at 8 bits a pixel and 37 MB/s at 16, out
+of ~150 MB/s.
+
+## 6. Files and disks (the host)
+
+The framework's on-demand files (v1.1.0), served by `gb_host` and
+`gb_blockdev` from the Mac LC port:
+
+| File | Use |
+|---|---|
+| Boot ROM | `boot.rom` (Kinka 1.0, 1.2, 1.3, GM flash), 4 MB, loaded into SDRAM before the CPU runs |
+| CD image | `.cue/.bin` or `.iso`, read on demand, 2048-byte data blocks and CD-DA frames |
+| Save flash | `Pippin flash.sav`, 136 KB (flash and NVRAM), loaded at start, written back on change (the MiSTer core's `fl_ld_*` and `nv_ld_*` ports) |
+| Hard disk | Optional, SCSI ID 0, data only |
+
+**The CD is the largest new piece.** `Pippin_scsidisk` talks to MiSTer Main's
+Mac CD layer in its newer "optimized" contract:
+* Answers (INQUIRY, MODE SENSE, READ TOC, READ SUB-CHANNEL, Q SUBCODE, AUDIO
+  STATUS) are read from a response window at block `7E000000 + opcode << 16 +
+  CDB bytes`.
+* Transport commands (play, pause, stop, eject) are written to a command
+  window at `7D000000`.
+
+The Mac LC port's `gb_blockdev` and `gb_cue` speak the older contract: a TOC
+blob at `7FFF0000` and CD-DA frames at `40000000`. The older contract is not
+in the 7300 core's history either: its first commit (`0d553b9`) already has
+the newer one. So the work is a Game Bub implementation of the newer
+contract (`gb_maccd`):
+* It builds the answers from `gb_cue`'s track table, with MiSTer Main's
+  `support/mac/mac_cdrom*.cpp` as the reference.
+* It keeps the audio transport's state, the play position the sub-channel
+  answers report.
+* It serves data blocks and CD-DA frames through `gb_blockdev`'s on-demand
+  reads.
+
+## 7. Input and audio
+
+* Pad: the Game Bub's buttons go to the MiSTer `joy` bits that `Pippin_adb`
+  maps to the AppleJack: the d-pad, A/B/X/Y as the AppleJack's four buttons,
+  L/R as its shoulder buttons, Start as Start. A second AppleJack is possible
+  on the dock. A pointer mode on the pad (as the Mac LC port's
+  `gb_pad_input`) moves the AppleJack's own trackball.
+* Eject and insert disc: the framework's menu. Settings: RAM size, video out
+  (NTSC, VGA or PAL: the console's switch), saves immediately or at shut down.
+* Audio: AWACS plus CD audio, mixed, to the framework's 48 kHz.
+
+## 8. Order of work
+
+1. Framework patches in, core class (`chisel/src/BandaiPippin.scala`) and top
+   (`rtl/gamebub/pippin_gamebub.sv`) with the clocks, the machine, the SDRAM
+   (chip 0 only, VRAM on chip 1 next), and the first frame store
+   (3-3-2, dithered). Build, fit, timing.
+2. ROM from the host, boot to the insert-disc animation on the board. This
+   checks the CPU, SDRAM, Cuda, Taos and the picture.
+3. VRAM on chip 1 through the arbiter.
+4. The CD (section 6), then the titles: Super Marathon, Racing Days, Power
+   Rangers Zeo, Macintosh on Pippin.
+5. Saves, audio, the pad, settings and metadata.
+6. Colour from the CLUT index (section 4), then the release notes.
+
+Simulation follows the Mac LC port: a Verilator bench of the whole Game Bub
+top with an MCU model, booting the ROM to its first picture.
