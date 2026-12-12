@@ -151,15 +151,16 @@ contract (`gb_maccd`):
 
 1. Framework patches in, core class (`chisel/src/BandaiPippin.scala`) and top
    (`rtl/gamebub/pippin_gamebub.sv`) with the clocks, the machine, the SDRAM
-   (chip 0 only, VRAM on chip 1 next), and the first frame store
-   (3-3-2, dithered). Build, fit, timing.
+   for both RAM and the VRAM on chip 1 through the arbiter (`gb_vram_port`,
+   `gb_mem_arb`; the picture needs the VRAM from the first boot), and the
+   first frame store (3-3-2, dithered). Build, fit, timing. (Written
+   2026-12-12.)
 2. ROM from the host, boot to the insert-disc animation on the board. This
    checks the CPU, SDRAM, Cuda, Taos and the picture.
-3. VRAM on chip 1 through the arbiter.
-4. The CD (section 6), then the titles: Super Marathon, Racing Days, Power
+3. The CD (section 6), then the titles: Super Marathon, Racing Days, Power
    Rangers Zeo, Macintosh on Pippin.
-5. Saves, audio, the pad, settings and metadata.
-6. Colour from the CLUT index (section 4), then the release notes.
+4. Saves, audio, the pad, settings and metadata.
+5. Colour from the CLUT index (section 4), then the release notes.
 
 Simulation follows the Mac LC port: a Verilator bench of the whole Game Bub
 top with an MCU model, booting the ROM to its first picture.

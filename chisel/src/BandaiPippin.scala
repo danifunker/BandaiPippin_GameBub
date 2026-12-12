@@ -26,11 +26,17 @@ class BandaiPippin extends Module with Core {
   // a little less to be safe. A longer frame (PAL, 20 ms) only makes the
   // panel wait in its vertical blanking.
   val framePeriod = 0.0166
+  // The panel's clock: 800 / 27 = 29.63 MHz, near the Mac LC port's
+  // hardware-tested 29.55 MHz. The panel driver (ILI9806E) needs it above
+  // its shortest line times 808 lines a frame (26.3 MHz at this frame
+  // period: just above the framework's 25.8 MHz minimum is too slow), and
+  // the line it makes, floor(framePeriod * clock / 808) = 608, stays under
+  // the 612 the Mac LC port found to be the limit.
   val (displayClockMin, displayClockMax) = ClocksV0.getClockDisplayHz(framePeriod)
-  val displayDivider = math.floor(vcoHz / displayClockMin).toInt
+  val displayDivider = 27
   val displayClock = (vcoHz / displayDivider).toInt
-  require(displayDivider >= 1 && displayDivider <= 128, s"display divider $displayDivider out of range")
-  require(displayClock <= displayClockMax, s"display clock $displayClock above $displayClockMax")
+  require(displayClock >= displayClockMin && displayClock <= displayClockMax,
+    s"display clock $displayClock outside $displayClockMin..$displayClockMax")
 
   val io = IO(new Bundle {
     val clocks = new ClocksV0(

@@ -45,7 +45,7 @@ set_output_delay -clock pip_sdram_clk -min -0.8 $pip_sdram_out
 
 ## Pin registers in the I/O blocks, so the pins' timing does not move with
 ## placement. (dq_oe fans out to all 16 pins and stays in the fabric.)
-set_property IOB TRUE [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ */sdram/dq_q_reg* || NAME =~ */sdram/dq_out_reg* || NAME =~ */sdram/SDRAM_A_reg* || NAME =~ */sdram/SDRAM_BA_reg* || NAME =~ */sdram/command_reg* || NAME =~ */sdram/chip_reg* || NAME =~ */sdram/dqm_reg*)}]
+set_property IOB TRUE [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ */sdram/dq_q_reg* || NAME =~ */sdram/dq_out_reg* || NAME =~ */sdram/SDRAM_A_reg* || NAME =~ */sdram/SDRAM_BA_reg* || NAME =~ */sdram/command_reg* || NAME =~ */sdram/dqm_reg*)}]
 
 ## ---- The picture's frames (gb_fb): the SRAM ------------------------------------
 ## Every SRAM pin comes from a register in its I/O block and WE from an ODDR, so

@@ -1,0 +1,16 @@
+{
+	"min_firmware": "1.1.0",
+	"metadata": {
+		"id": "danifunker.BandaiPippin",
+		"name": "Bandai Pippin",
+		"author": "Dani Sarfati",
+		"version": "0.1.0",
+		"release_date": "2026-12-12",
+		"description": "Apple/Bandai Pippin (@WORLD / Atmark, 1996): a PowerPC 603 at its own 66.67 MHz. Development build: boots the ROM, no disc yet. Needs a Pippin boot ROM (Kinka 1.0, 1.2, 1.3 or GM flash).",
+		"url": "https://github.com/danifunker/BandaiPippin_GameBub",
+		"license": "GPL-3.0-or-later"
+	},
+	"bitstreams": [
+		{"target": "gamebub_rev4", "filename": "BandaiPippin-gamebub_rev4.bit"}
+	]
+}

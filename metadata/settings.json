@@ -1,0 +1,35 @@
+{
+	"settings": [
+		{
+			"id": 0,
+			"label": "Memory (on restart)",
+			"address": "0x00000200",
+			"type": "list",
+			"default": "0x0",
+			"items": [
+				{"label": "5 MB (retail Pippin)", "value": "0x0"},
+				{"label": "13 MB", "value": "0x1"},
+				{"label": "21 MB", "value": "0x2"}
+			]
+		},
+		{
+			"id": 1,
+			"label": "Video out (on restart)",
+			"address": "0x00000204",
+			"type": "list",
+			"default": "0x0",
+			"items": [
+				{"label": "NTSC", "value": "0x0"},
+				{"label": "VGA", "value": "0x1"},
+				{"label": "PAL", "value": "0x2"}
+			]
+		},
+		{
+			"id": 2,
+			"label": "Restart Pippin",
+			"address": "0x00000100",
+			"type": "action",
+			"value": "0x1"
+		}
+	]
+}
