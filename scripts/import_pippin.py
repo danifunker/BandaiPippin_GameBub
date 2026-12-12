@@ -21,8 +21,8 @@ What goes where:
   scripts/import_pippin.txt
                     the MiSTer commit the RTL was imported from
 
-Not imported: BandaiPippin.sv and sys/ (the MiSTer top and framework) and
-Pippin_sdram.sv (the Game Bub has its own SDRAM controller).
+Not imported: BandaiPippin.sv and sys/ (the MiSTer top and framework).
+Pippin_sdram.sv is imported (EXTRA): it drives both SDRAM chips, as two ranks.
 """
 
 import argparse
@@ -36,6 +36,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 QIPS = ["rtl/DSPPC603/DSPPC603.qip", "rtl/machine/Pippin_machine.qip"]
+# Files the build needs that no .qip lists: the SDRAM controller (files.qip
+# names it beside the top), which drives both of the Game Bub's chips.
+EXTRA = [Path("rtl/machine/Pippin_sdram.sv")]
 
 
 class PatchError(Exception):
@@ -221,13 +224,13 @@ def main():
 
     names = []
     try:
-        for qip in QIPS:
-            for rel in qip_files(args.src, qip):
-                text = (args.src / rel).read_bytes().decode("latin-1").replace("\r\n", "\n")
-                if rel.name in PATCHES:
-                    text = PATCHES[rel.name](text)
-                (dst / rel.name).write_bytes(text.encode("latin-1"))
-                names.append(rel.name)
+        files = [rel for qip in QIPS for rel in qip_files(args.src, qip)] + EXTRA
+        for rel in files:
+            text = (args.src / rel).read_bytes().decode("latin-1").replace("\r\n", "\n")
+            if rel.name in PATCHES:
+                text = PATCHES[rel.name](text)
+            (dst / rel.name).write_bytes(text.encode("latin-1"))
+            names.append(rel.name)
     except (PatchError, ValueError) as e:
         sys.exit(f"Patch failed (upstream changed?): {e}")
 
