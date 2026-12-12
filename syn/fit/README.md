@@ -75,3 +75,29 @@ remainder.
 
 Not checked yet: the whole build with the framework, which would confirm the
 LUT, slice and timing figures above.
+
+## How fast can the CPU go? (2026-12-12)
+
+The same `pip9` machine, out of context, with the CPU clock tightened (memory
+still at 100 MHz):
+
+    .\syn\fit\run_fit.ps1 cpu75 13.333 10.0 1 BTB_BITS=9 ITT_BITS=9
+    .\syn\fit\run_fit.ps1 cpu80 12.5 10.0 1 BTB_BITS=9 ITT_BITS=9
+
+| Target | CPU WNS | Failing endpoints | Reached |
+|---|---|---|---|
+| 66.67 MHz (`pip9`) | +0.372 ns | 0 | met |
+| 75 MHz (13.333 ns) | -0.115 ns | 12 | about 74.4 MHz |
+| 80 MHz (12.5 ns) | -0.639 ns | 487 | about 76 MHz |
+
+The memory clock met 100 MHz in both. The worst paths at 80 MHz are three
+families, so about 76 MHz is the ceiling without changing the CPU:
+
+* the data cache's tag RAM into the instruction cache's line registers
+  (`dcache/tagway` to `icache/way[].lut.q`): the only family failing at 75;
+* the FPU's rounding (`fpu/rn_q` to `fpu/fin_den`, `fin_result`), the path
+  that held the 7300 to 63 MHz;
+* the BTB's metadata written from `mem_own_left_q` (LUT RAM inputs).
+
+A register on the first family alone would very likely give 75 MHz, the
+speed of the Performa 6200's 603. Going past 76 MHz needs all three cut.

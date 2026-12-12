@@ -1,17 +1,22 @@
 // ============================================================================
 // gb_host.sv: the Game Bub host protocol (HostV0) for the Pippin.
 //
-// From the Mac LC port's gb_host.sv (MacLC_GameBub), cut down for the first
-// build: the command channel, the settings, and the boot ROM streamed into
-// the SDRAM's upload port. The on-demand files (the CD, the save flash) come
-// next, with gb_blockdev (docs/PORT_PLAN.md section 6).
+// From the Mac LC port's gb_host.sv (MacLC_GameBub), cut down: the command
+// channel, the settings, the boot ROM streamed into the SDRAM's upload port,
+// and for the CD (gb_maccd) the core->host command registers and a window
+// onto its cache.
 //
 // HOST MEMORY MAP (byte addresses, 32-bit accesses)
 //   0x0000_0100..0x0000_02FF  settings (SETTINGS below; settings.json)
 //   0x0000_0800..0x0000_08FF  read-only status words
 //   0x1000_0000 + n           the boot ROM's byte n (files.json: 4 MB), into
 //                             SDRAM chip 0's top 4 MB (rom_at)
+//   0x2000_0000..0x2000_1FFF  gb_maccd's cache (2048 words): FileRead's data
 //   0xF000_0000..0xF000_001C  host->core command opcode, parameters, results
+//   0xF000_1000..0xF000_101C  core->host command opcode, parameters, results
+//
+// FILES (files.json): 0 the CD image, 3 the boot ROM, 5 and 6 the CD's .cue
+// and .bin (the selected image's name, files 0's dependents).
 //
 // FILE BYTE ORDER. The MCU packs four file bytes into each 32-bit word, in an
 // order its documentation does not state (the Mac LC port detects it from its
@@ -51,21 +56,38 @@ module gb_host #(
 	output reg   [7:0] up_data,
 	input  wire        up_busy,
 
+	// ---- core->host commands (gb_maccd) ----
+	input  wire         cc_load,         // pulse: take cc_params
+	input  wire [191:0] cc_params,       // {p5, p4, p3, p2, p1, opcode}
+	output wire  [95:0] cc_results,      // 0xF000_1000..08
+
+	// ---- gb_maccd's cache, host port ----
+	output wire        buf_en,
+	output wire        buf_we,
+	output wire [10:0] buf_addr,
+	output wire [31:0] buf_wdata,
+	input  wire [31:0] buf_rdata,
+	output reg         mount_req = 1'b0, // pulse: the Pippin starts, look at the CD
+	output reg         host_le = HOST_LE_DEFAULT, // the host's byte packing (from the ROM)
+
 	// ---- machine control ----
 	output wire        core_reset,       // hold the machine in reset
 	output reg         rom_loaded = 1'b0,
 	output wire        act_reset,        // the menu's reset (a pulse, held a while)
+	output wire        act_eject,        // the console's eject button (held a while)
+	output reg         act_insert = 1'b0,// a toggle: put the last disc back
 	output wire  [7:0] ram_mb,           // 5, 13 or 21
 	output wire  [2:0] mon_id,           // the console's video switch: NTSC 5, VGA 6, PAL 3
 
 	// ---- status ----
+	input  wire [31:0] dbg_cd,
 	output wire [31:0] dbg_state
 );
 
 	// ---------------------------------------------------------------------
 	// Files (files.json) and the ROM's place in the host's map
 	// ---------------------------------------------------------------------
-	localparam [1:0]  FILE_ROM      = 2'd0;
+	localparam [2:0]  FILE_ROM      = 3'd3;
 	localparam [31:0] ROM_HOST_ADDR = 32'h1000_0000;
 
 	// ---------------------------------------------------------------------
@@ -89,14 +111,18 @@ module gb_host #(
 	// SETTINGS (settings.json writes these)
 	// ---------------------------------------------------------------------
 	localparam [11:0] SET_ACT_RESET = 12'h100;  // action: reset the Pippin
+	localparam [11:0] SET_ACT_EJECT = 12'h104;  // action: the eject button
+	localparam [11:0] SET_ACT_INSERT= 12'h108;  // action: the disc back in
 	localparam [11:0] SET_MEMORY    = 12'h200;  // 0: 5 MB, 1: 13 MB, 2: 21 MB
 	localparam [11:0] SET_VIDEO     = 12'h204;  // 0: NTSC, 1: VGA, 2: PAL
 
 	reg  [31:0] set_memory = 32'd0;
 	reg  [31:0] set_video  = 32'd0;
 	reg  [15:0] act_reset_cnt = 16'd0;
+	reg  [23:0] act_eject_cnt = 24'd0;  // 0.17 s: the ROM looks every two ticks
 
 	assign act_reset = act_reset_cnt != 16'd0;
+	assign act_eject = act_eject_cnt != 24'd0;
 	assign ram_mb    = (set_memory == 32'd2) ? 8'd21 : (set_memory == 32'd1) ? 8'd13 : 8'd5;
 	assign mon_id    = (set_video == 32'd1) ? 3'd6 : (set_video == 32'd2) ? 3'd3 : 3'd5;
 
@@ -108,8 +134,8 @@ module gb_host #(
 	reg         focus      = 1'b0;
 	reg  [31:0] rom_size   = 32'd0;
 	reg         order_known = 1'b0;  // the ROM's byte order is settled
-	reg         host_le     = HOST_LE_DEFAULT;
 	reg         rom_says_le = 1'b0, rom_says_be = 1'b0;
+	reg         running_d   = 1'b0;
 
 	assign core_reset = !(run && rom_loaded);
 
@@ -124,8 +150,8 @@ module gb_host #(
 	assign cmd_error = (cmd_state == CS_ERROR);
 
 	wire [15:0] opcode    = cmd_reg[0][15:0];
-	wire [1:0]  arg_id    = cmd_reg[1][1:0];
-	wire        arg_id_ok = (cmd_reg[1] < 32'd4);
+	wire [2:0]  arg_id    = cmd_reg[1][2:0];
+	wire        arg_id_ok = (cmd_reg[1] < 32'd7);
 
 	// ---------------------------------------------------------------------
 	// Host memory: the ROM's words are posted into a queue (block RAM) and
@@ -133,7 +159,9 @@ module gb_host #(
 	// drops what the core does not take in time (the Mac LC port's notes).
 	// ---------------------------------------------------------------------
 	wire        is_rom   = (mem_address[31:28] == 4'h1);
+	wire        is_buf   = (mem_address[31:13] == 19'h10000);   // 0x2000_0000..1FFF
 	wire        is_cmd   = (mem_address[31:12] == 20'hF0000) && (mem_address[11:5] == 7'd0);
+	wire        is_ccmd  = (mem_address[31:12] == 20'hF0001) && (mem_address[11:5] == 7'd0);
 	wire        is_local = (mem_address[31:12] == 20'h00000);
 	wire [11:0] loc      = mem_address[11:0];
 
@@ -157,6 +185,19 @@ module gb_host #(
 	wire        drained = wq_empty && !up_have && !up_load;
 	wire  [7:0] up_byte = host_le ? up_w[8 * up_k +: 8] : up_w[24 - 8 * up_k +: 8];
 
+	// gb_maccd's cache: block RAM, so a read's data comes the clock after
+	// (buf_pend); the MCU touches it only while gb_maccd waits on a FileRead
+	reg         buf_pend = 1'b0;
+	assign buf_en    = mem_enable && !mem_done && !buf_pend && is_buf && !reset;
+	assign buf_we    = mem_write;
+	assign buf_addr  = mem_address[12:2];
+	assign buf_wdata = mem_dataWrite;
+
+	// core->host command registers: gb_maccd loads the opcode and parameters,
+	// the MCU reads them and writes the results over them
+	reg  [31:0] cc_reg [0:7];
+	assign cc_results = {cc_reg[2], cc_reg[1], cc_reg[0]};
+
 	function [31:0] local_read(input [11:0] a);
 		case (a)
 			SET_MEMORY: local_read = set_memory;
@@ -164,6 +205,7 @@ module gb_host #(
 			12'h800:    local_read = 32'h50495031;   // "PIP1"
 			12'h804:    local_read = dbg_state;
 			12'h808:    local_read = rom_size;
+			12'h80C:    local_read = dbg_cd;
 			default:    local_read = 32'd0;
 		endcase
 	endfunction
@@ -188,17 +230,45 @@ module gb_host #(
 			rom_says_le   <= 1'b0;
 			rom_says_be   <= 1'b0;
 			act_reset_cnt <= 16'd0;
+			act_eject_cnt <= 24'd0;
+			buf_pend      <= 1'b0;
+			mount_req     <= 1'b0;
+			running_d     <= 1'b0;
 			for (i = 0; i < 8; i = i + 1) cmd_reg[i] <= 32'd0;
+			for (i = 0; i < 8; i = i + 1) cc_reg[i]  <= 32'd0;
 		end else begin
-			mem_done <= 1'b0;
-			up_wr    <= 1'b0;
+			mem_done  <= 1'b0;
+			up_wr     <= 1'b0;
+			buf_pend  <= 1'b0;
+			mount_req <= 1'b0;
 			if (act_reset_cnt != 16'd0) act_reset_cnt <= act_reset_cnt - 16'd1;
+			if (act_eject_cnt != 24'd0) act_eject_cnt <= act_eject_cnt - 24'd1;
+
+			// the Pippin starts: look at the CD again (a mount is how the
+			// drive learns of its disc, as MiSTer's img_mounted)
+			running_d <= !core_reset;
+			if (!core_reset && !running_d) mount_req <= 1'b1;
+
+			// the MCU's own writes below win (it writes only once it has seen
+			// the request, which comes a clock after the load)
+			if (cc_load) begin
+				for (i = 0; i < 6; i = i + 1) cc_reg[i] <= cc_params[i*32 +: 32];
+				cc_reg[6] <= 32'd0;
+				cc_reg[7] <= 32'd0;
+			end
 
 			// ---- host memory transactions ----
 			// !mem_done: the framework keeps `enable` high for the cycle in
 			// which it sees `done`, so that cycle still shows the finished one.
-			if (mem_enable && !mem_done) begin
-				if (is_rom) begin
+			if (buf_pend) begin
+				mem_dataRead <= buf_rdata;
+				mem_done     <= 1'b1;
+			end else if (mem_enable && !mem_done) begin
+				if (is_buf) begin
+					// buf_en is high this clock: a write is in, a read's data comes next
+					if (mem_write) mem_done <= 1'b1;
+					else           buf_pend <= 1'b1;
+				end else if (is_rom) begin
 					if (mem_write) begin
 						if (!wq_full) begin
 							wq_wp    <= wq_wp + 1'd1;
@@ -220,16 +290,21 @@ module gb_host #(
 					if (mem_write) begin
 						if (is_cmd)
 							cmd_reg[mem_address[4:2]] <= mem_dataWrite;
+						else if (is_ccmd)
+							cc_reg[mem_address[4:2]] <= mem_dataWrite;
 						else if (is_local) case (loc)
 							// actions count only while the Pippin runs: settings
 							// are also written during setup
-							SET_ACT_RESET: if (mem_dataWrite != 0 && !core_reset) act_reset_cnt <= 16'hFFFF;
+							SET_ACT_RESET:  if (mem_dataWrite != 0 && !core_reset) act_reset_cnt <= 16'hFFFF;
+							SET_ACT_EJECT:  if (mem_dataWrite != 0 && !core_reset) act_eject_cnt <= 24'd17_000_000;
+							SET_ACT_INSERT: if (mem_dataWrite != 0 && !core_reset) act_insert <= ~act_insert;
 							SET_MEMORY:    set_memory <= mem_dataWrite;
 							SET_VIDEO:     set_video  <= mem_dataWrite;
 							default: ;
 						endcase
 					end else begin
 						mem_dataRead <= is_cmd   ? cmd_reg[mem_address[4:2]] :
+						                is_ccmd  ? cc_reg[mem_address[4:2]] :
 						                is_local ? local_read(loc) : 32'd0;
 					end
 					mem_done <= 1'b1;

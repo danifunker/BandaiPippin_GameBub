@@ -193,7 +193,33 @@ def patch_btb_meta(text):
         "DSPPC603.sv: btb_meta declaration")
 
 
+def patch_sdram_oe(text):
+    """The data pins' output enable a clock before the first WRITE.
+
+    On the Game Bub the enable is one register driving sixteen output
+    buffers (the framework's sdram_dataDir), which cannot sit in the I/O
+    blocks; through the buffers' turn-on time it just misses the SDRAM's
+    setup at 100 MHz. Raised a clock early (the bus is free then: the ACTIVE's
+    tRCD wait, or a read-modify-write's burst gone), it has two clocks, which
+    pippin.xdc gives it; it still falls the clock after the last WRITE, long
+    before any read data comes back.
+    """
+    text = replace_once(
+        text,
+        "\t\t\tif (t == 8'(T_RCD - 2)) state <= (r_we & ~r_rmw) ? S_WRITE : S_READ;\n",
+        "\t\t\tif (t == 8'(T_RCD - 2)) state <= (r_we & ~r_rmw) ? S_WRITE : S_READ;\n"
+        "\t\t\tif (t == 8'(T_RCD - 2) && r_we && ~r_rmw) dq_oe <= 1'b1;   // Game Bub: a clock early\n",
+        "Pippin_sdram.sv: S_ACT")
+    return replace_once(
+        text,
+        "\t\t\t\t\tr_rmw  <= 1'b0;\n\t\t\t\t\tissued <= 5'd0;\n\t\t\t\t\tt      <= 8'd0;\n\t\t\t\t\tstate  <= S_WRITE;\n",
+        "\t\t\t\t\tr_rmw  <= 1'b0;\n\t\t\t\t\tissued <= 5'd0;\n\t\t\t\t\tt      <= 8'd0;\n\t\t\t\t\tstate  <= S_WRITE;\n"
+        "\t\t\t\t\tdq_oe  <= 1'b1;                           // Game Bub: a clock early\n",
+        "Pippin_sdram.sv: the read-modify-write's turn to S_WRITE")
+
+
 PATCHES = {
+    "Pippin_sdram.sv": patch_sdram_oe,
     "DSPPC603_cache_ram.sv": patch_cache_ram,
     "DSPPC603_cache.sv": patch_cache_tags,
     "DSPPC603.sv": patch_btb_meta,

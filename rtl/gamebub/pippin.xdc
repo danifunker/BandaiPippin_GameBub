@@ -45,6 +45,12 @@ set_output_delay -clock pip_sdram_clk -min -0.8 $pip_sdram_out
 
 ## Pin registers in the I/O blocks, so the pins' timing does not move with
 ## placement. (dq_oe fans out to all 16 pins and stays in the fabric.)
+## The data pins' output enable (dq_oe, one register for sixteen buffers, so
+## not in the I/O blocks) rises a clock before the first WRITE and falls the
+## clock after the last (the import's patch_sdram_oe): two clocks.
+set pip_dq_oe [get_cells -quiet -hier -filter {NAME =~ */sdram/dq_oe_reg}]
+set_multicycle_path -setup 2 -from $pip_dq_oe -to [get_ports {sdram_dq[*]}]
+set_multicycle_path -hold  1 -from $pip_dq_oe -to [get_ports {sdram_dq[*]}]
 set_property IOB TRUE [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ */sdram/dq_q_reg* || NAME =~ */sdram/dq_out_reg* || NAME =~ */sdram/SDRAM_A_reg* || NAME =~ */sdram/SDRAM_BA_reg* || NAME =~ */sdram/command_reg* || NAME =~ */sdram/dqm_reg*)}]
 
 ## ---- The picture's frames (gb_fb): the SRAM ------------------------------------

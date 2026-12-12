@@ -264,6 +264,7 @@ always_ff @(posedge clk) begin
 			beat   <= 5'd0;
 			issued <= 5'd0;
 			if (t == 8'(T_RCD - 2)) state <= (r_we & ~r_rmw) ? S_WRITE : S_READ;
+			if (t == 8'(T_RCD - 2) && r_we && ~r_rmw) dq_oe <= 1'b1;   // Game Bub: a clock early
 		end
 
 		// READ at the first column, and for a line again eight clocks later at
@@ -297,6 +298,7 @@ always_ff @(posedge clk) begin
 					issued <= 5'd0;
 					t      <= 8'd0;
 					state  <= S_WRITE;
+					dq_oe  <= 1'b1;                           // Game Bub: a clock early
 				end
 				else begin
 					command     <= CMD_PRECHARGE;

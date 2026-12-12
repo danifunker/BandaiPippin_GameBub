@@ -9,6 +9,8 @@
 //   gb_clocks      one MMCM: clk_cpu 66.67, clk_mem 100 (the system clock),
 //                  SPI 160, the panel's clock
 //   gb_host        HostV0: commands, settings, the boot ROM into the SDRAM
+//   gb_maccd       the CD's image: the MiSTer Main's Mac CD part (the answers,
+//                  the audio player) and the file reads through the MCU
 //   Pippin_sdram   both SDRAM chips on their shared bus (two ranks): chip 0
 //                  the RAM and the ROM, chip 1 Taos's VRAM
 //   gb_mem_arb     the controller's port: the VRAM first, then the CPU
@@ -17,8 +19,8 @@
 //                  RAM, shown through the framework's external picture
 //   Pippin_system  the Pippin: DSPPC603, Grand Central, Taos, Cuda, ...
 //
-// First build (docs/PORT_PLAN.md section 8, step 1): no disks, no saves, no
-// keyboard. The pad is the AppleJack.
+// The CD-ROM (with its audio) is in; no saves or keyboard yet
+// (docs/PORT_PLAN.md section 8). The pad is the AppleJack.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ============================================================================
@@ -125,7 +127,14 @@ module pippin_gamebub #(
 	// Host protocol
 	// ---------------------------------------------------------------------
 	localparam [4:0] ROM_AT = 5'd7;      // the ROM in chip 0's top 4 MB (28 MB)
-	wire        core_reset, rom_loaded, act_reset;
+	wire        core_reset, rom_loaded, act_reset, act_eject, act_insert;
+	wire        mount_req, host_le;
+	wire        cc_load;
+	wire [191:0] cc_params;
+	wire  [95:0] cc_results;
+	wire        buf_en, buf_we;
+	wire [10:0] buf_addr;
+	wire [31:0] buf_wdata, buf_rdata, dbg_cd;
 	wire  [7:0] host_ram_mb;
 	wire  [2:0] host_mon_id;
 	wire        up_wr, up_busy;
@@ -151,15 +160,67 @@ module pippin_gamebub #(
 		.up_addr      (up_addr),
 		.up_data      (up_data),
 		.up_busy      (up_busy),
+		.cc_load      (cc_load),
+		.cc_params    (cc_params),
+		.cc_results   (cc_results),
+		.buf_en       (buf_en),
+		.buf_we       (buf_we),
+		.buf_addr     (buf_addr),
+		.buf_wdata    (buf_wdata),
+		.buf_rdata    (buf_rdata),
+		.mount_req    (mount_req),
+		.host_le      (host_le),
 		.core_reset   (core_reset),
 		.rom_loaded   (rom_loaded),
 		.act_reset    (act_reset),
+		.act_eject    (act_eject),
+		.act_insert   (act_insert),
 		.ram_mb       (host_ram_mb),
 		.mon_id       (host_mon_id),
+		.dbg_cd       (dbg_cd),
 		.dbg_state    (dbg_host)
 	);
-	// no core->host commands yet (the on-demand files come with the CD)
-	assign host_commandCore_request = 1'b0;
+
+	// ---------------------------------------------------------------------
+	// The CD: the drive's block requests (Pippin_scsidisk, memory clock)
+	// answered from the image through the MCU
+	// ---------------------------------------------------------------------
+	wire [31:0] sd_lba;
+	wire  [5:0] sd_rd, sd_wr, sd_ack, sd_blk_cnt, img_mounted;
+	wire [13:0] sd_buff_addr;
+	wire  [7:0] sd_buff_dout, sd_buff_din;
+	wire        sd_buff_wr, img_readonly;
+	wire [63:0] img_size;
+
+	gb_maccd cd (
+		.clk          (clk_mem),
+		.reset        (reset),
+		.host_le      (host_le),
+		.mount_req    (mount_req),
+		.sd_lba       (sd_lba),
+		.sd_rd        (sd_rd),
+		.sd_wr        (sd_wr),
+		.sd_ack       (sd_ack),
+		.sd_buff_addr (sd_buff_addr),
+		.sd_buff_dout (sd_buff_dout),
+		.sd_buff_din  (sd_buff_din),
+		.sd_buff_wr   (sd_buff_wr),
+		.img_mounted  (img_mounted),
+		.img_size     (img_size),
+		.img_readonly (img_readonly),
+		.cc_request   (host_commandCore_request),
+		.cc_done      (host_commandCore_done),
+		.cc_error     (host_commandCore_error),
+		.cc_load      (cc_load),
+		.cc_params    (cc_params),
+		.cc_results   (cc_results),
+		.buf_en       (buf_en),
+		.buf_we       (buf_we),
+		.buf_addr     (buf_addr),
+		.buf_wdata    (buf_wdata),
+		.buf_rdata    (buf_rdata),
+		.dbg          (dbg_cd)
+	);
 
 	// ---------------------------------------------------------------------
 	// Reset and the options a running Pippin cannot follow (memory clock);
@@ -197,6 +258,17 @@ module pippin_gamebub #(
 		mon_c[1]    <= mon_c[0];
 	end
 	wire cpu_reset = cpu_reset_s[2];
+
+	// the menu's Eject (a level, held 0.17 s) and Insert disc (a toggle, one
+	// clock in the CPU's clock)
+	reg  [1:0] eject_s = 2'b00;
+	reg  [2:0] insert_s = 3'b000;
+	always @(posedge clk_cpu) begin
+		eject_s  <= {eject_s[0], act_eject};
+		insert_s <= {insert_s[1:0], act_insert};
+	end
+	wire cd_eject_btn = eject_s[1];
+	wire cd_insert    = insert_s[2] ^ insert_s[1];
 
 	// the clock: seconds since 1904 from the build's time (the host gives
 	// the core no wall-clock time), counted in the memory clock and taken
@@ -283,13 +355,13 @@ module pippin_gamebub #(
 		.nv_ld_rack(), .nv_ld_q(), .nv_wr_cpu(),
 		.fl_ld_we(1'b0), .fl_ld_re(1'b0), .fl_ld_addr(17'd0), .fl_ld_data(8'd0),
 		.fl_ld_q(), .fl_changed(), .fl_instant(1'b1),
-		.mon_id(mon_c[1]), .vid_progressive(1'b1), .eject_btn(1'b0), .cd_insert(1'b0),
+		.mon_id(mon_c[1]), .vid_progressive(1'b1), .eject_btn(cd_eject_btn), .cd_insert,
 		.ps2_key(11'd0), .ps2_mouse(25'd0), .joy, .joy2,
 		.clock_ok, .clock_secs,
 
-		.img_mounted(6'd0), .img_size(64'd0), .img_readonly(1'b0),
-		.sd_lba(), .sd_rd(), .sd_wr(), .sd_blk_cnt(), .sd_ack(6'd0),
-		.sd_buff_addr(14'd0), .sd_buff_dout(8'd0), .sd_buff_din(), .sd_buff_wr(1'b0), .disk_busy(),
+		.img_mounted, .img_size, .img_readonly,
+		.sd_lba, .sd_rd, .sd_wr, .sd_blk_cnt, .sd_ack,
+		.sd_buff_addr, .sd_buff_dout, .sd_buff_din, .sd_buff_wr, .disk_busy(),
 		.cd_left, .cd_right,
 		.fd_mounted(1'b0), .fd_lba(), .fd_rd(), .fd_blk_cnt(), .fd_ack(1'b0),
 

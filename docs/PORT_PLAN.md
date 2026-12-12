@@ -106,35 +106,41 @@ of ~150 MB/s.
 
 ## 6. Files and disks (the host)
 
-The framework's on-demand files (v1.1.0), served by `gb_host` and
-`gb_blockdev` from the Mac LC port:
+The framework's on-demand files (v1.1.0), served by `gb_host` with
+`gb_maccd` (the CD) and, later, the saves:
 
-| File | Use |
+| File (files.json id) | Use |
 |---|---|
-| Boot ROM | `boot.rom` (Kinka 1.0, 1.2, 1.3, GM flash), 4 MB, loaded into SDRAM before the CPU runs |
-| CD image | `.cue/.bin` or `.iso`, read on demand, 2048-byte data blocks and CD-DA frames |
-| Save flash | `Pippin flash.sav`, 136 KB (flash and NVRAM), loaded at start, written back on change (the MiSTer core's `fl_ld_*` and `nv_ld_*` ports) |
-| Hard disk | Optional, SCSI ID 0, data only |
+| Boot ROM (3) | `boot.rom` (Kinka 1.0, 1.2, 1.3, GM flash), 4 MB, loaded into SDRAM before the CPU runs |
+| CD image (0, with 5 and 6) | `.cue/.bin`, `.bin`, `.iso` or `.toast`, read on demand: the selected file, its `.cue` and `.bin` of the same name |
+| Save flash | `Pippin flash.sav`, 136 KB (flash and NVRAM), loaded at start, written back on change (the MiSTer core's `fl_ld_*` and `nv_ld_*` ports); not done yet |
+| Hard disk | Optional, SCSI ID 0, data only; not planned |
 
-**The CD is the largest new piece.** `Pippin_scsidisk` talks to MiSTer Main's
-Mac CD layer in its newer "optimized" contract:
-* Answers (INQUIRY, MODE SENSE, READ TOC, READ SUB-CHANNEL, Q SUBCODE, AUDIO
-  STATUS) are read from a response window at block `7E000000 + opcode << 16 +
-  CDB bytes`.
-* Transport commands (play, pause, stop, eject) are written to a command
-  window at `7D000000`.
+**The CD (done 2026-12-12).** `Pippin_scsidisk` talks to MiSTer Main's Mac CD
+layer in its newer "optimized" contract: answers (INQUIRY, MODE SENSE, READ
+TOC, READ SUB-CHANNEL, Q SUBCODE, AUDIO STATUS) are read from a response
+window at block `7E000000 + opcode << 16 + CDB bytes`; transport commands
+(play, pause, stop, eject) are written to a command window at `7D000000`;
+the audio reads "the next frame at the playhead" from `7C000000`; the TOC
+blob's header is read at `7FFF0000`.
 
-The Mac LC port's `gb_blockdev` and `gb_cue` speak the older contract: a TOC
-blob at `7FFF0000` and CD-DA frames at `40000000`. The older contract is not
-in the 7300 core's history either: its first commit (`0d553b9`) already has
-the newer one. So the work is a Game Bub implementation of the newer
-contract (`gb_maccd`):
-* It builds the answers from `gb_cue`'s track table, with MiSTer Main's
-  `support/mac/mac_cdrom*.cpp` as the reference.
-* It keeps the audio transport's state, the play position the sub-channel
-  answers report.
-* It serves data blocks and CD-DA frames through `gb_blockdev`'s on-demand
-  reads.
+`rtl/gamebub/gb_maccd.sv` is that Main part in logic. The image handling (the
+`.cue` through `gb_cue`, raw or 2048-byte sectors, the MCU's FileRead) is the
+Mac LC port's `gb_blockdev`; the answers and the audio player (playhead,
+scan, the volume and channel routing of MODE SELECT page 0E) are
+`mac_cdrom_resp.cpp` and `mac_cdrom_play.cpp`, byte for byte. Its cache is 8
+KiB of the file at a time, one FileRead per 8 KiB of a data or audio stream.
+
+`sim/maccd/run.sh` checks it against those two files themselves (copied to
+`sim/maccd/ref/`): an MCU model serves a four-track `.cue`/`.bin` (a data
+track, audio tracks with an INDEX 00 pregap and a PREGAP line), and every
+answer window, 120 data blocks, and 1,000 random player commands with the
+answers and audio frames after each must match, for both host byte orders.
+Seven deliberate breaks of the logic were each caught.
+
+The menu has Eject disc (the console's eject button, held 0.17 s) and Insert
+disc again (the last disc back in the tray, the drive's `cd_insert`).
+Another disc is chosen in the menu, which restarts the Pippin with it.
 
 ## 7. Input and audio
 
@@ -143,7 +149,7 @@ contract (`gb_maccd`):
   L/R as its shoulder buttons, Start as Start. A second AppleJack is possible
   on the dock. A pointer mode on the pad (as the Mac LC port's
   `gb_pad_input`) moves the AppleJack's own trackball.
-* Eject and insert disc: the framework's menu. Settings: RAM size, video out
+* Eject and insert disc: the framework's menu (done). Settings: RAM size, video out
   (NTSC, VGA or PAL: the console's switch), saves immediately or at shut down.
 * Audio: AWACS plus CD audio, mixed, to the framework's 48 kHz.
 
@@ -157,8 +163,9 @@ contract (`gb_maccd`):
    2026-12-12.)
 2. ROM from the host, boot to the insert-disc animation on the board. This
    checks the CPU, SDRAM, Cuda, Taos and the picture.
-3. The CD (section 6), then the titles: Super Marathon, Racing Days, Power
-   Rangers Zeo, Macintosh on Pippin.
+3. The CD (section 6; written and checked against the Main's code
+   2026-12-12), then the titles on the board: Super Marathon, Racing Days,
+   Power Rangers Zeo, Macintosh on Pippin.
 4. Saves, audio, the pad, settings and metadata.
 5. Colour from the CLUT index (section 4), then the release notes.
 
