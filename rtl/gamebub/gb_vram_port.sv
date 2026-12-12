@@ -14,9 +14,14 @@
 //     one per dout_ready. Each 32-byte line is read once and its beats given
 //     from it (the scan-out's bursts are long, the CPU's one beat or four);
 //   - write: we with the address, the count and the first beat; then a beat
-//     with each we that busy lets through. Each beat is written as its two
-//     32-bit words with their byte enables (a word with none is skipped):
-//     the controller writes a whole line only without masks.
+//     with each we that busy lets through. The beats of one 32-byte line are
+//     gathered, with their byte enables, and the line goes out as one write
+//     with its byte mask (m_lbe: Pippin_sdram's import patch makes it one
+//     SDRAM burst with DQM) once its last beat or the burst's has come; a
+//     line with no byte enabled is skipped. (Up to 2026-12-12 each beat went
+//     as two word writes, each with its own ACTIVE and PRECHARGE: about four
+//     times slower for the CPU's frame-buffer stores, which Pippin_vramwc
+//     sends as masked lines.)
 // The line read is not kept past its burst, so a write never leaves it stale.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -47,6 +52,7 @@ module gb_vram_port #(
 	output logic         m_line,
 	output logic [26:2]  m_addr,
 	output logic  [3:0]  m_be,
+	output logic [31:0]  m_lbe,          // a line write's byte enables (bit j: bits 8j+7..8j)
 	output logic [255:0] m_wdata,
 	input  wire          m_ack,
 	input  wire  [255:0] m_rdata
@@ -59,16 +65,23 @@ module gb_vram_port #(
 		swbe = {b[0], b[1], b[2], b[3]};
 	endfunction
 
-	typedef enum logic [2:0] { S_IDLE, S_RLINE, S_RBEAT, S_WWORD, S_WNEXT } state_t;
+	typedef enum logic [2:0] { S_IDLE, S_RLINE, S_RBEAT, S_WDEC, S_WLINE, S_WNEXT } state_t;
 	state_t       st = S_IDLE;
 	logic [26:3]  a;                 // the next beat's SDRAM address (in beats)
 	logic [8:0]   n;                 // beats still to come or go
 	logic         have;              // lbuf holds the line of a
 	logic [26:5]  have_l;
 	logic [255:0] lbuf;
-	logic [63:0]  wbeat;
-	logic  [7:0]  wbe;
-	logic         whalf;             // the beat's second word (bytes 4..7)
+	logic [255:0] wline;             // the line being gathered
+	logic [31:0]  wmask;             // ... its byte enables
+
+	// a beat into the line being gathered: at beat address ba, words 2j and 2j+1
+	task automatic put(input [26:3] ba, input [63:0] d, input [7:0] be);
+		wline[255 - 64 * ba[4:3] -: 32] <= sw(d[31:0]);
+		wline[223 - 64 * ba[4:3] -: 32] <= sw(d[63:32]);
+		wmask[31 - 8 * ba[4:3] -: 4]    <= swbe(be[3:0]);
+		wmask[27 - 8 * ba[4:3] -: 4]    <= swbe(be[7:4]);
+	endtask
 
 	wire [26:3] beat_a = VBASE[26:3] + 24'(ddr_addr - DDR_BASE);
 	// the line's beat j: words 2j and 2j+1 of the line (word 0 in bits 255:224)
@@ -89,10 +102,9 @@ module gb_vram_port #(
 			else if (ddr_we) begin
 				a     <= beat_a;
 				n     <= {1'b0, ddr_burstcnt};
-				wbeat <= ddr_din;
-				wbe   <= ddr_be;
-				whalf <= 1'b0;
-				st    <= S_WWORD;
+				wmask <= 32'd0;
+				put(beat_a, ddr_din, ddr_be);
+				st    <= S_WDEC;
 			end
 		end
 
@@ -112,6 +124,7 @@ module gb_vram_port #(
 				m_line <= 1'b1;
 				m_addr <= {a[26:5], 3'b000};
 				m_be   <= 4'hF;
+				m_lbe  <= 32'hFFFF_FFFF;
 			end
 		end
 		S_RBEAT: begin
@@ -122,38 +135,35 @@ module gb_vram_port #(
 			st <= (n == 9'd1) ? S_IDLE : S_RLINE;
 		end
 
-		// write: the beat's two words, each with its byte enables
-		S_WWORD: begin
+		// write: gather the line's beats; at its last beat or the burst's, write it
+		S_WDEC: st <= (a[4:3] == 2'd3 || n == 9'd1) ? S_WLINE : S_WNEXT;
+		S_WLINE: begin
 			if (m_req) begin
 				if (m_ack) begin
 					m_req <= 1'b0;
-					whalf <= 1'b1;
-					if (whalf) st <= S_WNEXT;
+					wmask <= 32'd0;
+					st    <= (n == 9'd1) ? S_IDLE : S_WNEXT;
 				end
 			end
-			else if ((whalf ? wbe[7:4] : wbe[3:0]) == 4'h0) begin
-				whalf <= 1'b1;
-				if (whalf) st <= S_WNEXT;
-			end
+			else if (wmask == 32'd0)
+				st <= (n == 9'd1) ? S_IDLE : S_WNEXT;
 			else begin
 				m_req   <= 1'b1;
 				m_we    <= 1'b1;
-				m_line  <= 1'b0;
-				m_addr  <= {a, whalf};
-				m_be    <= swbe(whalf ? wbe[7:4] : wbe[3:0]);
-				m_wdata <= {224'd0, sw(whalf ? wbeat[63:32] : wbeat[31:0])};
+				m_line  <= 1'b1;
+				m_addr  <= {a[26:5], 3'b000};
+				m_be    <= 4'hF;
+				m_wdata <= wline;
+				m_lbe   <= wmask;
 			end
 		end
 		S_WNEXT: begin
 			// the burst's next beat comes with we while busy is low
-			if (n == 9'd1) st <= S_IDLE;
-			else if (ddr_we) begin
-				a     <= a + 1'd1;
-				n     <= n - 1'd1;
-				wbeat <= ddr_din;
-				wbe   <= ddr_be;
-				whalf <= 1'b0;
-				st    <= S_WWORD;
+			if (ddr_we) begin
+				a <= a + 1'd1;
+				n <= n - 1'd1;
+				put(a + 1'd1, ddr_din, ddr_be);
+				st <= S_WDEC;
 			end
 		end
 		default: st <= S_IDLE;
@@ -168,7 +178,7 @@ module gb_vram_port #(
 	end
 
 	// a command or a write's next beat is taken only in these states
-	assign ddr_busy = !((st == S_IDLE) || (st == S_WNEXT && n != 9'd1));
+	assign ddr_busy = !((st == S_IDLE) || st == S_WNEXT);
 
 endmodule
 

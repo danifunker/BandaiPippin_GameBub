@@ -388,6 +388,7 @@ module pippin_gamebub #(
 	wire         v_req, v_we, v_line, v_ack;
 	wire [26:2]  v_addr;
 	wire  [3:0]  v_be;
+	wire [31:0]  v_lbe;
 	wire [255:0] v_wdata;
 
 	gb_vram_port vram (
@@ -400,6 +401,7 @@ module pippin_gamebub #(
 		.m_line         (v_line),
 		.m_addr         (v_addr),
 		.m_be           (v_be),
+		.m_lbe          (v_lbe),
 		.m_wdata        (v_wdata),
 		.m_ack          (v_ack),
 		.m_rdata        (b_rdata)
@@ -408,16 +410,17 @@ module pippin_gamebub #(
 	wire         m_req, m_we, m_line, m_ack;
 	wire [26:2]  m_addr;
 	wire  [3:0]  m_be;
+	wire [31:0]  m_lbe;
 	wire [255:0] m_wdata;
 
 	gb_mem_arb arb (
 		.clk     (clk_mem),
 		.reset   (cpu_reset_m),
 		.a_req   (v_req), .a_we (v_we), .a_line (v_line), .a_addr (v_addr),
-		.a_be    (v_be),  .a_wdata (v_wdata), .a_ack (v_ack),
+		.a_be    (v_be),  .a_lbe (v_lbe), .a_wdata (v_wdata), .a_ack (v_ack),
 		.b_req   (b_req), .b_we (b_we), .b_line (b_line), .b_addr (b_addr[26:2]),
-		.b_be    (b_be),  .b_wdata (b_wdata), .b_ack (b_ack),
-		.m_req, .m_we, .m_line, .m_addr, .m_be, .m_wdata, .m_ack
+		.b_be    (b_be),  .b_lbe (32'hFFFF_FFFF), .b_wdata (b_wdata), .b_ack (b_ack),   // the CPU's lines are whole
+		.m_req, .m_we, .m_line, .m_addr, .m_be, .m_lbe, .m_wdata, .m_ack
 	);
 
 	wire        sd_ncs, sd_cke;
@@ -429,7 +432,7 @@ module pippin_gamebub #(
 		.clk     (clk_mem),
 		.init    (sdram_init),
 		.ready   (sdram_ready),
-		.req     (m_req), .we (m_we), .line (m_line), .addr (m_addr), .be (m_be), .wdata (m_wdata),
+		.req     (m_req), .we (m_we), .line (m_line), .addr (m_addr), .be (m_be), .lbe (m_lbe), .wdata (m_wdata),
 		.ack     (m_ack), .rdata (b_rdata),
 		.up_wr   (up_wr), .up_addr (up_addr), .up_data (up_data), .up_busy (up_busy),
 		.SDRAM_A (sdram_address), .SDRAM_BA (sdram_bank), .SDRAM_nCS (sd_ncs),

@@ -65,6 +65,7 @@ module Pippin_sdram
 	input  logic         line,
 	input  logic [26:2]  addr,
 	input  logic [3:0]   be,
+	input  logic [31:0]  lbe,                  // Game Bub: a line write's byte enables (bit j: bits 8j+7..8j)
 	input  logic [255:0] wdata,
 	output logic         ack,
 	output logic [255:0] rdata,
@@ -185,11 +186,14 @@ logic [4:0]  beat;                     // beats captured
 logic [4:0]  issued;                   // WRITEs or READs issued
 logic        last_ref;                 // a refresh came between the last request and this one (the diagnostic word)
 logic        r_rmw;                    // a partial word: read first, then write it merged
+logic [31:0] r_lbe;                    // a line write's byte enables (Game Bub)
 logic [3:0]  r_be0;                    // ... and the byte enables as given (the diagnostic word)
 
 wire [4:0]  nbeats  = r_line ? 5'd16 : 5'd2;
 // a WRITE's byte masks, {DQMH, DQML}: none for a line or an upload; a word's high halfword first
-wire [1:0]  wmask   = (r_up | r_line) ? 2'b00 : issued[0] ? ~r_be[1:0] : ~r_be[3:2];
+wire [1:0]  wmask   = r_up ? 2'b00 :
+                      r_line ? ~{r_lbe[5'd31 - {issued[3:0], 1'b0}], r_lbe[5'd30 - {issued[3:0], 1'b0}]} :   // Game Bub
+                      issued[0] ? ~r_be[1:0] : ~r_be[3:2];
 
 always_ff @(posedge clk) begin
 	command  <= CMD_NOP;
@@ -244,6 +248,7 @@ always_ff @(posedge clk) begin
 				r_be   <= be;
 				r_rmw  <= RMW & cpu_req & we & ~line & (be != 4'hF);
 				r_be0  <= be;
+				r_lbe  <= lbe;
 				r_wd   <= wdata;
 				r_ud   <= up_d;
 				// ACTIVE: rank, bank, row

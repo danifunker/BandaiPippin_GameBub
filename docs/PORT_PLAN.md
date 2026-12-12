@@ -97,12 +97,24 @@ chips, with `cs = {~nCS, nCS}`.
 | SRAM, 512 KiB | The frame store (section 4) |
 | Block RAM | The save flash (128 KB), Grand Central's NVRAM (8 KB), the caches' tags, line buffers |
 
-Two clients share the controller: the CPU's line port (`b_*`, 32-byte lines
-from `DSPPC603_memcdc`) and the VRAM's `ddr_*` (64-bit beats, bursts from
-`Pippin_ddrarb`). A `gb_sdram_arb` turns a `ddr_*` burst into line requests
-and gives the CPU priority except while the video's line fetch is due. The
-VRAM scan-out reads about 18 MB/s at 8 bits a pixel and 37 MB/s at 16, out
-of ~150 MB/s.
+Two clients share the controller through `gb_mem_arb` (the VRAM first,
+then the CPU): the CPU's line port (`b_*`, 32-byte lines from
+`DSPPC603_memcdc`) and the VRAM's `ddr_*` (64-bit beats, bursts from
+`Pippin_ddrarb`) through `gb_vram_port`. The VRAM scan-out reads about
+18 MB/s at 8 bits a pixel and 37 MB/s at 16.
+
+**VRAM writes (2026-12-12).** On the board Racing Days drew choppily while
+it ran at full speed: the CPU's frame-buffer stores reach the VRAM port as
+32-byte lines with a byte mask (`Pippin_vramwc`), and `gb_vram_port` wrote
+each as up to eight word writes, each with its own ACTIVE and PRECHARGE
+(about 110 memory clocks a line, ~29 MB/s; MiSTer's VRAM is in DDR3, apart
+from the RAM). Now the line's beats are gathered and written in one burst,
+the mask on DQM (`Pippin_sdram`'s `lbe`, an import patch): 32 clocks a
+line, 100 MB/s, measured by `sim/vram/run.sh`. That bench (the adapter,
+the arbiter and the controller against the MiSTer core's SDRAM chip model,
+random masked bursts and CPU traffic together) also found an arbiter hang:
+a master that let its request go on the clock its answer was marked was
+never served again (fixed in `gb_mem_arb`).
 
 ## 6. Files and disks (the host)
 

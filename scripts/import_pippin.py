@@ -218,8 +218,47 @@ def patch_sdram_oe(text):
         "Pippin_sdram.sv: the read-modify-write's turn to S_WRITE")
 
 
+def patch_sdram_line_mask(text):
+    """A line write with byte enables, in one burst.
+
+    On the Game Bub, Taos's VRAM shares this controller (gb_vram_port), and
+    the CPU's frame-buffer stores reach it as 32-byte lines with a byte mask
+    (Pippin_vramwc). Without masks a masked line went out as up to eight word
+    writes, each with its own ACTIVE and PRECHARGE; with lbe (bit j: the
+    line's byte in bits 8j+7..8j, all ones for the CPU's lines) it is one
+    burst of sixteen WRITEs with DQM.
+    """
+    text = replace_once(
+        text,
+        "\tinput  logic [3:0]   be,\n",
+        "\tinput  logic [3:0]   be,\n"
+        "\tinput  logic [31:0]  lbe,                  // Game Bub: a line write's byte enables (bit j: bits 8j+7..8j)\n",
+        "Pippin_sdram.sv: be port")
+    text = replace_once(
+        text,
+        "logic [3:0]  r_be0;",
+        "logic [31:0] r_lbe;                    // a line write's byte enables (Game Bub)\nlogic [3:0]  r_be0;",
+        "Pippin_sdram.sv: r_be0")
+    text = replace_once(
+        text,
+        "\t\t\t\tr_be0  <= be;\n",
+        "\t\t\t\tr_be0  <= be;\n\t\t\t\tr_lbe  <= lbe;\n",
+        "Pippin_sdram.sv: r_be0 latch")
+    return replace_once(
+        text,
+        "wire [1:0]  wmask   = (r_up | r_line) ? 2'b00 : issued[0] ? ~r_be[1:0] : ~r_be[3:2];",
+        "wire [1:0]  wmask   = r_up ? 2'b00 :\n"
+        "                      r_line ? ~{r_lbe[5'd31 - {issued[3:0], 1'b0}], r_lbe[5'd30 - {issued[3:0], 1'b0}]} :   // Game Bub\n"
+        "                      issued[0] ? ~r_be[1:0] : ~r_be[3:2];",
+        "Pippin_sdram.sv: wmask")
+
+
+def patch_sdram(text):
+    return patch_sdram_line_mask(patch_sdram_oe(text))
+
+
 PATCHES = {
-    "Pippin_sdram.sv": patch_sdram_oe,
+    "Pippin_sdram.sv": patch_sdram,
     "DSPPC603_cache_ram.sv": patch_cache_ram,
     "DSPPC603_cache.sv": patch_cache_tags,
     "DSPPC603.sv": patch_btb_meta,
