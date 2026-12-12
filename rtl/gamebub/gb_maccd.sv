@@ -346,7 +346,7 @@ module gb_maccd #(
 		S_CUE_END = 7'd19, S_CUE_END2 = 7'd20, S_CUE_END3 = 7'd21, S_CUE_END4 = 7'd22,
 		S_BIN_SZ = 7'd23, S_RAW = 7'd24, S_RAW_GOT = 7'd25, S_RAW_W = 7'd26, S_RAW_W2 = 7'd27,
 		S_RAW_W3 = 7'd28, S_RAW_SET = 7'd29, S_DIV_INIT = 7'd30, S_DIV = 7'd31, S_DIV_FIN = 7'd32,
-		S_HA0 = 7'd33, S_HA = 7'd34, S_MOUNT = 7'd35, S_CUE_GAP = 7'd77,
+		S_HA0 = 7'd33, S_HA = 7'd34, S_MOUNT = 7'd35, S_CUE_GAP = 7'd77, F_AOFF = 7'd78,
 		// data and zeros
 		D_GO = 7'd36, D_W0 = 7'd37, D_W1 = 7'd38, D_W2 = 7'd39, D_B = 7'd40,
 		// audio frames
@@ -416,7 +416,8 @@ module gb_maccd #(
 	wire signed [15:0] smp_l = q[15:0], smp_r = q[31:16];
 	wire signed [15:0] sel_l = (ports[0] == 8'h01) ? smp_l : (ports[0] == 8'h02) ? smp_r : 16'sd0;
 	wire signed [15:0] sel_r = (ports[2] == 8'h02) ? smp_r : (ports[2] == 8'h01) ? smp_l : 16'sd0;
-	wire [31:0] aud_off = frame_off({12'd0, flba} - {8'd0, t_synth}, M_AUDIO);
+	reg  [23:0] a_synth;              // the frame's track's synth (F_SCAN), then its offset (F_AOFF)
+	wire [31:0] aud_off = frame_off({12'd0, flba} - {8'd0, a_synth}, M_AUDIO);
 
 	// ---- commands for the player ----
 	reg  [7:0]  w_op;                 // the command window's opcode
@@ -963,15 +964,19 @@ module gb_maccd #(
 			F_SCAN: begin
 				// the audio track the frame is in (audio_frame)
 				if (tk < t_n && t_mode == M_AUDIO && {4'd0, flba} >= t_start && {4'd0, flba} < t_end) begin
-					q_off  <= aud_off;
-					q_need <= 14'd2352;
-					q_ret  <= F_GO;
-					st     <= S_ENSURE;
+					a_synth <= t_synth;
+					st      <= F_AOFF;
 				end else if (tk + 7'd1 >= t_n) begin
 					dz <= 1'b1;                    // not in an audio track: silence
 					st <= F_GO;
 				end else
 					tk <= tk + 7'd1;
+			end
+			F_AOFF: begin
+				q_off  <= aud_off;
+				q_need <= 14'd2352;
+				q_ret  <= F_GO;
+				st     <= S_ENSURE;
 			end
 			F_GO: begin
 				sd_ack[4] <= 1'b1;
