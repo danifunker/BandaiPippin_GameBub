@@ -21,7 +21,7 @@ set pip_clk_cpu [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */clock
 set pip_clk_mem [get_clocks -of_objects [get_pins -hier -filter {NAME =~ */clocks/mmcm/CLKOUT1}]]
 set_clock_groups -name pip_cpu_mem -asynchronous -group $pip_clk_cpu -group $pip_clk_mem
 
-## ---- SDRAM (both chips, one bus): Pippin_sdram --------------------------------
+## ---- SDRAM (both chips, one bus): gb_sdram ------------------------------------
 ## The SDRAM clock is clk_mem inverted, from an ODDR (sdram_clk_oddr): the chips
 ## take each command half a clk_mem period after the controller launches it.
 ## The controller takes a read's first beat into dq_q three clocks after the

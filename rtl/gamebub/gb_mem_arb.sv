@@ -1,11 +1,18 @@
 // ============================================================================
 // gb_mem_arb.sv: two masters of the CPU port's protocol (req held until ack;
 // a 32-byte line, or a word with byte enables) on one memory port, the
-// SDRAM controller's.
+// SDRAM controller's (gb_sdram).
 //
-// Master A (Taos's VRAM: the scan-out cannot wait long) is taken first when
-// both ask. A master keeps the port until its ack; then the port's req is low
-// for one clock, which Pippin_sdram needs to take the next request (it
+// Master A may ask for several lines at once (a_nl) and is told of each
+// line read (a_lvalid) and each line write's data taken (a_wtake); master
+// B (the CPU) asks for one.
+//
+// When both ask, master B (the CPU, which waits for its line) is taken first,
+// unless A says it must go first (a_pri: Taos's posted writes have filled
+// their slots, which holds the CPU's stores; or a read, the scan-out's or the
+// CPU's). Each master only asks again some clocks after its ack, so neither
+// keeps the other out. A master keeps the port until its ack; then the port's req is low
+// for one clock, which gb_sdram needs to take the next request (it
 // ignores a req that stayed up past its ack).
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,9 +26,13 @@ module gb_mem_arb (
 	input  wire          a_req, a_we, a_line,
 	input  wire  [26:2]  a_addr,
 	input  wire   [3:0]  a_be,
+	input  wire   [3:0]  a_nl,
+	input  wire          a_pri,
 	input  wire  [31:0]  a_lbe,
 	input  wire  [255:0] a_wdata,
 	output logic         a_ack,
+	output logic         a_lvalid,
+	output logic         a_wtake,
 
 	input  wire          b_req, b_we, b_line,
 	input  wire  [26:2]  b_addr,
@@ -33,10 +44,13 @@ module gb_mem_arb (
 	output logic         m_req, m_we, m_line,
 	output logic [26:2]  m_addr,
 	output logic  [3:0]  m_be,
+	output logic  [3:0]  m_nl,
 	output logic [31:0]  m_lbe,
 	output logic [255:0] m_wdata,
-	input  wire          m_ack
-	// the read data goes to both masters as it is (m_rdata), valid with ack
+	input  wire          m_ack,
+	input  wire          m_lvalid,
+	input  wire          m_wtake
+	// the read data goes to both masters as it is (m_rdata), valid with ack or lvalid
 );
 
 	typedef enum logic [1:0] { S_FREE, S_A, S_B, S_GAP } state_t;
@@ -49,7 +63,7 @@ module gb_mem_arb (
 	always_ff @(posedge clk) begin
 		case (st)
 		S_FREE:
-			if (a_req && !a_done) st <= S_A;
+			if (a_req && !a_done && (a_pri || !(b_req && !b_done))) st <= S_A;
 			else if (b_req && !b_done) st <= S_B;
 		S_A: if (m_ack) st <= S_GAP;
 		S_B: if (m_ack) st <= S_GAP;
@@ -75,9 +89,12 @@ module gb_mem_arb (
 	assign m_line  = sel_b ? b_line  : a_line;
 	assign m_addr  = sel_b ? b_addr  : a_addr;
 	assign m_be    = sel_b ? b_be    : a_be;
+	assign m_nl    = sel_b ? 4'd1    : a_nl;
 	assign m_lbe   = sel_b ? b_lbe   : a_lbe;
 	assign m_wdata = sel_b ? b_wdata : a_wdata;
 	assign a_ack   = (st == S_A) && m_ack;
+	assign a_lvalid = (st == S_A) && m_lvalid;
+	assign a_wtake  = (st == S_A) && m_wtake;
 	assign b_ack   = (st == S_B) && m_ack;
 
 endmodule

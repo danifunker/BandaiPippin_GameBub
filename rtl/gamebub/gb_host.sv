@@ -49,7 +49,7 @@ module gb_host #(
 	output wire        cmd_done,
 	output wire        cmd_error,
 
-	// ---- the ROM upload (Pippin_sdram's upload port) ----
+	// ---- the ROM upload (gb_sdram's upload port) ----
 	input  wire  [4:0] rom_at,           // the ROM's 4 MB unit in the SDRAM
 	output reg         up_wr = 1'b0,     // one strobe per byte
 	output reg  [26:0] up_addr,

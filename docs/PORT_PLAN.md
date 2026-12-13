@@ -88,7 +88,8 @@ The frame store (`gb_fb`, new; Minimig's `gb_fb.sv` is the reference):
 `SdramV0(chips = 2)`: the two 32 MiB chips share one bus and differ only in
 chip select. `Pippin_sdram` already drives two ranks on one bus, for the
 MiSTer 128 MB board, with rank = offset bit 26. One controller serves both
-chips, with `cs = {~nCS, nCS}`.
+chips, with `cs = {~nCS, nCS}`: `gb_sdram`, `Pippin_sdram` with the Game
+Bub's changes (below).
 
 | Where | What |
 |---|---|
@@ -97,8 +98,8 @@ chips, with `cs = {~nCS, nCS}`.
 | SRAM, 512 KiB | The frame store (section 4) |
 | Block RAM | The save flash (128 KB), Grand Central's NVRAM (8 KB), the caches' tags, line buffers |
 
-Two clients share the controller through `gb_mem_arb` (the VRAM first,
-then the CPU): the CPU's line port (`b_*`, 32-byte lines from
+Two clients share the controller through `gb_mem_arb` (the CPU first,
+then the VRAM): the CPU's line port (`b_*`, 32-byte lines from
 `DSPPC603_memcdc`) and the VRAM's `ddr_*` (64-bit beats, bursts from
 `Pippin_ddrarb`) through `gb_vram_port`. The VRAM scan-out reads about
 18 MB/s at 8 bits a pixel and 37 MB/s at 16.
@@ -115,6 +116,44 @@ the arbiter and the controller against the MiSTer core's SDRAM chip model,
 random masked bursts and CPU traffic together) also found an arbiter hang:
 a master that let its request go on the clock its answer was marked was
 never served again (fixed in `gb_mem_arb`).
+
+**Still about half speed (2026-12-12).** With the burst writes the board
+still drew Racing Days at about half the real console's rate.
+`sim/vidload/run.sh --table` measures why: Taos's real scan-out
+(`Pippin_taosvideo`, 640 x 480 NTSC shown progressive) with modelled CPU
+traffic, on the Game Bub's memory and on a model of MiSTer's (the VRAM in
+DDR3 with a 24-clock read latency, the RAM alone on the SDRAM). Two kinds
+of time were lost: every 32-byte line, the scan-out's included, opened and
+closed its own row; and a VRAM write held Taos's port until it was in the
+SDRAM. Now:
+
+- `gb_sdram` (the controller, no longer an import patch) serves up to 15
+  consecutive lines of one 1 KB row in one request: one ACTIVE, the READs
+  or WRITEs back to back, one PRECHARGE. Each line read is passed on as it
+  comes (`lvalid`); a write takes each line's data and mask in turn (`wtake`);
+- `gb_vram_port` posts writes: Taos's beats go into eight line slots (a
+  block RAM) one a clock, and the slots go out oldest first, consecutive
+  lines as one run (up to 4). The scan-out's 32-beat bursts are read as
+  runs of 4 lines and do not wait for the posted writes (a line written as
+  the beam reads it may show its older bytes for a frame); the CPU's reads
+  wait only for a posted write to their own line;
+- `gb_mem_arb` takes the CPU first unless all eight slots are full: the
+  CPU waits for its lines, the posted writes do not.
+
+Measured (MB/s, 2 frames; CPU traffic paced by a 12-clock crossing):
+
+| Load | Picture | Before | Now | MiSTer model |
+|---|---|---|---|---|
+| Copy, RAM to VRAM (a line read, 12 clocks of work, a store) | 8-bit | 46 | 58 | 68 |
+| | 16-bit | 35 | 51 | 68 |
+| CPU stores to the VRAM only | 8-bit | 81 | 145 | 182 |
+| | 16-bit | 62 | 126 | 175 |
+| Copy within the VRAM | 8-bit | 33 | 37 | 53 |
+| CPU's RAM reads only (latency, clocks) | 8-bit | 83 (27) | 82 (27) | 94 (22) |
+
+The scan-out was never late. `sim/vram/run.sh` (correctness against the
+chip model) runs the same path, with scan-out reads allowed older bytes;
+taking away the check of a CPU read against the posted writes makes it fail.
 
 ## 6. Files and disks (the host)
 
