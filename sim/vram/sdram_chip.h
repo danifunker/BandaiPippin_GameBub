@@ -53,6 +53,8 @@ struct Chip {
 	std::vector<Beat> beats;                      // pending, in order
 	int dqm_hist[3] = {0, 0, 0};                  // DQM of the last three clocks
 	long first_cmd = -1;
+	long last_drive = -100, last_fpga = -100;      // the last clocks a chip, the controller drove the bus
+	int last_rank = 0;
 	int max_owed = 0;
 
 	explicit Chip(double tck_ns) : tck(tck_ns), mem(SIZE / 2) {
@@ -107,11 +109,16 @@ struct Chip {
 			if (a & 0x400) fail(n, "auto-precharge requested (A10) on a %s", cmd == 5 ? "READ" : "WRITE");
 			if (!B.open) { fail(n, "rank %d bank %d: %s on a closed bank", r, ba, cmd == 5 ? "READ" : "WRITE"); break; }
 			if (!met(B.t_act, T_RCD, n)) fail(n, "rank %d bank %d: %s %ld clocks after ACTIVE (tRCD)", r, ba, cmd == 5 ? "READ" : "WRITE", n - B.t_act);
-			// a new command ends a read burst still on the bus
-			while (!beats.empty() && beats.back().cyc > n + (cmd == 5 ? CL - 1 : -1)) {
-				if (cmd == 4 && beats.back().cyc <= n) fail(n, "WRITE while read data is on the bus");
-				beats.pop_back();
+			// a new command ends this chip's read burst still on the bus (the
+			// other chip's goes on)
+			for (size_t i = beats.size(); i-- > 0; ) {
+				const Beat& bt = beats[i];
+				if (bt.rank != r || bt.cyc <= n + (cmd == 5 ? CL - 1 : -1)) continue;
+				if (cmd == 4 && bt.cyc <= n) fail(n, "WRITE while read data is on the bus");
+				beats.erase(beats.begin() + (long)i);
 			}
+			if (cmd == 4)
+				for (const Beat& bt : beats) if (bt.cyc >= n) { fail(n, "WRITE while chip %d's read data is to come", bt.rank); break; }
 			if (cmd == 5) {
 				for (int k = 0; k < 8; k++) {      // burst of 8, sequential, wrapping in the aligned block
 					int c = (col & ~7) | ((col + k) & 7);
@@ -171,9 +178,21 @@ struct Chip {
 		while (!beats.empty() && beats.front().cyc < n) beats.erase(beats.begin());
 		if (!beats.empty() && beats.front().cyc == n) {
 			if (dqm_hist[2] != 0) fail(n, "a read beat masked by DQM");
+			for (size_t i = 1; i < beats.size() && beats[i].cyc == n; i++)
+				if (beats[i].rank != beats.front().rank) fail(n, "both chips drive the bus");
+			if (last_drive == n - 1 && last_rank != beats.front().rank)
+				fail(n, "chip %d drives the clock after chip %d (no clock between)", beats.front().rank, last_rank);
 			drive = true;
 			dq = mem[beats.front().index];
+			last_drive = n;
+			last_rank = beats.front().rank;
 		}
+		// the controller's output enable (two clocks to reach the pins, and a
+		// chip's output takes some ns to turn off): not within two clocks of a
+		// chip driving
+		if (fpga_drives) last_fpga = n;
+		if (drive && last_fpga >= n - 2) fail(n, "a chip drives within %ld clocks of the controller's output enable", n - last_fpga);
+		if (fpga_drives && last_drive >= n - 2 && !(drive && last_fpga == n)) fail(n, "the controller's output enable within %ld clocks of a chip driving", n - last_drive);
 	}
 };
 

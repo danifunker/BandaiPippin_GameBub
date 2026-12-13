@@ -12,9 +12,9 @@
 //   gb_maccd       the CD's image: the MiSTer Main's Mac CD part (the answers,
 //                  the audio player) and the file reads through the MCU
 //   gb_sdram       both SDRAM chips on their shared bus (two ranks): chip 0
-//                  the RAM and the ROM, chip 1 Taos's VRAM (Pippin_sdram with
-//                  masked line writes and runs of lines in one row)
-//   gb_mem_arb     the controller's port: the CPU first, then the VRAM
+//                  the RAM and the ROM, chip 1 Taos's VRAM; two ports (the
+//                  CPU first, then the VRAM), one chip's row opened and
+//                  closed while the other moves data
 //   gb_vram_port   Taos's DDR3 port (the VRAM) onto the controller's port:
 //                  posted writes, the scan-out read in runs
 //   gb_fb          the picture's two 640 x 480 frames, in the SRAM and block
@@ -415,25 +415,6 @@ module pippin_gamebub #(
 		.m_wtake        (v_wtake)
 	);
 
-	wire         m_req, m_we, m_line, m_ack;
-	wire [26:2]  m_addr;
-	wire  [3:0]  m_be;
-	wire [31:0]  m_lbe;
-	wire  [3:0]  m_nl;
-	wire         m_lvalid, m_wtake;
-	wire [255:0] m_wdata;
-
-	gb_mem_arb arb (
-		.clk     (clk_mem),
-		.reset   (cpu_reset_m),
-		.a_req   (v_req), .a_we (v_we), .a_line (v_line), .a_addr (v_addr),
-		.a_be    (v_be),  .a_nl (v_nl), .a_pri (v_pri), .a_lbe (v_lbe), .a_wdata (v_wdata), .a_ack (v_ack),
-		.a_lvalid(v_lvalid), .a_wtake (v_wtake),
-		.b_req   (b_req), .b_we (b_we), .b_line (b_line), .b_addr (b_addr[26:2]),
-		.b_be    (b_be),  .b_lbe (32'hFFFF_FFFF), .b_wdata (b_wdata), .b_ack (b_ack),   // the CPU's lines are whole
-		.m_req, .m_we, .m_line, .m_addr, .m_be, .m_nl, .m_lbe, .m_wdata, .m_ack, .m_lvalid, .m_wtake
-	);
-
 	wire        sd_ncs, sd_cke;
 	wire        sd_dqml, sd_dqmh;
 	wire [15:0] sd_dq_out;
@@ -443,8 +424,11 @@ module pippin_gamebub #(
 		.clk     (clk_mem),
 		.init    (sdram_init),
 		.ready   (sdram_ready),
-		.req     (m_req), .we (m_we), .line (m_line), .addr (m_addr), .be (m_be), .nl (m_nl), .lbe (m_lbe), .wdata (m_wdata),
-		.ack     (m_ack), .rdata (b_rdata), .lvalid (m_lvalid), .wtake (m_wtake),
+		.a_req   (v_req), .a_we (v_we), .a_line (v_line), .a_addr (v_addr), .a_be (v_be), .a_nl (v_nl),
+		.a_pri   (v_pri), .a_lbe (v_lbe), .a_wdata (v_wdata), .a_ack (v_ack), .a_lvalid (v_lvalid), .a_wtake (v_wtake),
+		.b_req   (b_req), .b_we (b_we), .b_line (b_line), .b_addr (b_addr[26:2]), .b_be (b_be),
+		.b_lbe   (32'hFFFF_FFFF), .b_wdata (b_wdata), .b_ack (b_ack),   // the CPU's lines are whole
+		.rdata   (b_rdata),
 		.up_wr   (up_wr), .up_addr (up_addr), .up_data (up_data), .up_busy (up_busy),
 		.SDRAM_A (sdram_address), .SDRAM_BA (sdram_bank), .SDRAM_nCS (sd_ncs),
 		.SDRAM_nRAS (sdram_ras), .SDRAM_nCAS (sdram_cas), .SDRAM_nWE (sdram_we),

@@ -88,8 +88,8 @@ The frame store (`gb_fb`, new; Minimig's `gb_fb.sv` is the reference):
 `SdramV0(chips = 2)`: the two 32 MiB chips share one bus and differ only in
 chip select. `Pippin_sdram` already drives two ranks on one bus, for the
 MiSTer 128 MB board, with rank = offset bit 26. One controller serves both
-chips, with `cs = {~nCS, nCS}`: `gb_sdram`, `Pippin_sdram` with the Game
-Bub's changes (below).
+chips, with `cs = {~nCS, nCS}`: `gb_sdram`, from `Pippin_sdram`, rewritten
+for the Game Bub (below).
 
 | Where | What |
 |---|---|
@@ -98,10 +98,11 @@ Bub's changes (below).
 | SRAM, 512 KiB | The frame store (section 4) |
 | Block RAM | The save flash (128 KB), Grand Central's NVRAM (8 KB), the caches' tags, line buffers |
 
-Two clients share the controller through `gb_mem_arb` (the CPU first,
-then the VRAM): the CPU's line port (`b_*`, 32-byte lines from
-`DSPPC603_memcdc`) and the VRAM's `ddr_*` (64-bit beats, bursts from
-`Pippin_ddrarb`) through `gb_vram_port`. The VRAM scan-out reads about
+Two clients share the controller, each on a port of its own (the CPU
+first, then the VRAM; until 2026-12-13 through an arbiter, `gb_mem_arb`):
+the CPU's line port (`b_*`, 32-byte lines from `DSPPC603_memcdc`) and the
+VRAM's `ddr_*` (64-bit beats, bursts from `Pippin_ddrarb`) through
+`gb_vram_port`. The VRAM scan-out reads about
 18 MB/s at 8 bits a pixel and 37 MB/s at 16.
 
 **VRAM writes (2026-12-12).** On the board Racing Days drew choppily while
@@ -137,8 +138,8 @@ SDRAM. Now:
   runs of 4 lines and do not wait for the posted writes (a line written as
   the beam reads it may show its older bytes for a frame); the CPU's reads
   wait only for a posted write to their own line;
-- `gb_mem_arb` takes the CPU first unless all eight slots are full: the
-  CPU waits for its lines, the posted writes do not.
+- the CPU goes first unless all eight slots are full: the CPU waits for
+  its lines, the posted writes do not.
 
 Measured (MB/s, 2 frames; CPU traffic paced by a 12-clock crossing):
 
@@ -154,6 +155,40 @@ Measured (MB/s, 2 frames; CPU traffic paced by a 12-clock crossing):
 The scan-out was never late. `sim/vram/run.sh` (correctness against the
 chip model) runs the same path, with scan-out reads allowed older bytes;
 taking away the check of a CPU read against the posted writes makes it fail.
+
+**Both chips at once (2026-12-13).** The two chips share their pins but
+each has its own chip select, so only one moves data at a time, but a row
+can be opened (ACTIVE, two clocks) or closed (PRECHARGE, three) on one while
+the other moves data. `gb_sdram` now has a request slot per port (A the
+VRAM, B the CPU, the ROM upload in B's) and opens a slot's row as soon as
+its chip is free, on the clock the request comes if it can; the data pins
+go to one slot at a time, and the CPU, its row open, takes them from a VRAM
+run between two of its lines (the VRAM row stays open, the run carries on
+after). Cutting into a line's WRITEs as well, or into the scan-out runs
+less, measured worse: Taos waits for a whole scan-out burst before posting
+the CPU's next store, so a CPU line in the middle of the burst delays the
+stores; the CPU's RAM reads gain more than the copy loses.
+`sim/vram/sdram_chip.h` now also checks the pins between the chips and the
+FPGA: both chips driving, one chip's burst the clock after the other's, the
+FPGA's output enable within two clocks of a chip driving (each caught by a
+deliberately broken timing).
+
+| Load | Picture | 2026-12-12 | Now | MiSTer model |
+|---|---|---|---|---|
+| Copy, RAM to VRAM | 8-bit | 57.9 | 61.4 | 67.7 |
+| | 16-bit | 50.7 | 54.1 | 67.7 |
+| Copy, 40 clocks of work a line | 8-bit | 39.5 | 41.5 | 42.7 |
+| | 16-bit | 36.6 | 37.7 | 42.7 |
+| CPU stores to the VRAM only | 8-bit | 145 | 152 | 182 |
+| | 16-bit | 126 | 133 | 175 |
+| Copy within the VRAM | 8-bit | 37.4 | 38.5 | 53.2 |
+| | 16-bit | 33.0 | 34.0 | 51.6 |
+| CPU's RAM reads only (latency, clocks) | 8-bit | 82.0 (27.0) | 89.5 (23.7) | 94.0 (22.0) |
+| | 16-bit | 73.7 (31.4) | 85.0 (25.7) | 94.0 (22.0) |
+
+What is left is the VRAM's own chip: the CPU's VRAM stores and reads and
+the scan-out are all on chip 1, so nothing overlaps them; a copy within the
+VRAM waits on the SDRAM's read latency where MiSTer's DDR3 runs beside it.
 
 ## 6. Files and disks (the host)
 
@@ -213,7 +248,7 @@ Another disc is chosen in the menu, which restarts the Pippin with it.
 1. Framework patches in, core class (`chisel/src/BandaiPippin.scala`) and top
    (`rtl/gamebub/pippin_gamebub.sv`) with the clocks, the machine, the SDRAM
    for both RAM and the VRAM on chip 1 through the arbiter (`gb_vram_port`,
-   `gb_mem_arb`; the picture needs the VRAM from the first boot), and the
+   `gb_sdram`'s two ports; the picture needs the VRAM from the first boot), and the
    first frame store (3-3-2, dithered). Build, fit, timing. (Written
    2026-12-12.)
 2. ROM from the host, boot to the insert-disc animation on the board. This

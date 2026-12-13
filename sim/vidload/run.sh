@@ -9,7 +9,7 @@ r=../../rtl
 for m in 0 1; do
 	verilator --cc --exe --build -j 8 -O2 --top-module vidload_top -GMISTER=$m -GPRI_READ=${PRI_READ:-0} -GMAXR=${MAXR:-4} -GMAXW=${MAXW:-4} -Wno-fatal -Wno-WIDTH -Wno-lint -Wno-style \
 		-CFLAGS -O1 --Mdir "$obj$m" vidload_top.sv $r/pippin/Pippin_taosvideo.sv $r/gamebub/gb_vram_port.sv \
-		$r/gamebub/gb_mem_arb.sv $r/gamebub/gb_sdram.sv "$(pwd)/tb_vidload.cpp" >/dev/null
+		$r/gamebub/gb_sdram.sv "$(pwd)/tb_vidload.cpp" >/dev/null
 done
 if [ "${1:-}" = "--table" ]; then
 	shift

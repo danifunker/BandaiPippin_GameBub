@@ -1,4 +1,4 @@
-// tb_vram.cpp: the VRAM path (gb_vram_port, gb_mem_arb, gb_sdram with
+// tb_vram.cpp: the VRAM path (gb_vram_port, gb_sdram with
 // its multi-line runs) against a behavioural SDRAM: random bursts on
 // Taos's DDR3 port (masked writes of 1-8 beats, the write combiner's whole
 // lines, reads up to the scan-out's 128 beats) and random words and lines on

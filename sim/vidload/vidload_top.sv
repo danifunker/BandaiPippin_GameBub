@@ -2,8 +2,8 @@
 // (Pippin_taosvideo, its real scan-out) with the CPU's VRAM port and the
 // CPU's RAM port driven by the C++ side.
 //   MISTER = 0: the Game Bub's memory: Taos's DDR3 port through gb_vram_port,
-//               the CPU's RAM port beside it, both through gb_mem_arb into one
-//               gb_sdram (the chip model on the pins);
+//               the CPU's RAM port beside it, on gb_sdram's two ports (the
+//               chip model on the pins);
 //   MISTER = 1: MiSTer's: Taos's DDR3 port out to the C++ side's DDR3 model,
 //               the CPU's RAM port alone on the SDRAM controller.
 //
@@ -78,13 +78,13 @@ module vidload_top #(
 	assign dbg_fetch = tv.fetch;
 	assign dbg_fpend = tv.f_pend;
 
-	logic         m_req, m_we, m_line, m_ack;
-	logic [26:2]  m_addr;
-	logic  [3:0]  m_be;
-	logic [31:0]  m_lbe;
-	logic  [3:0]  m_nl;
-	logic         m_lvalid, m_wtake;
-	logic [255:0] m_wdata;
+	logic         v_req, v_we, v_line, v_ack;
+	logic [26:2]  v_addr;
+	logic  [3:0]  v_be;
+	logic [31:0]  v_lbe;
+	logic  [3:0]  v_nl;
+	logic         v_lvalid, v_wtake, v_pri;
+	logic [255:0] v_wdata;
 
 	if (MISTER) begin : g_mister
 		assign ddr_busy       = x_busy;
@@ -96,24 +96,17 @@ module vidload_top #(
 		assign x_din      = ddr_din;
 		assign x_be       = ddr_be;
 		assign x_we       = ddr_we;
-		assign m_req   = b_req;
-		assign m_we    = b_we;
-		assign m_line  = b_line;
-		assign m_addr  = b_addr;
-		assign m_be    = b_be;
-		assign m_lbe   = 32'hFFFF_FFFF;
-		assign m_nl    = 4'd1;
-		assign m_wdata = b_wdata;
-		assign b_ack   = m_ack;
+		assign v_req   = 1'b0;
+		assign v_we    = 1'b0;
+		assign v_line  = 1'b0;
+		assign v_addr  = '0;
+		assign v_be    = 4'h0;
+		assign v_lbe   = 32'h0;
+		assign v_nl    = 4'd0;
+		assign v_pri   = 1'b0;
+		assign v_wdata = '0;
 	end
 	else begin : g_gamebub
-		logic         v_req, v_we, v_line, v_ack;
-		logic [26:2]  v_addr;
-		logic  [3:0]  v_be;
-		logic [31:0]  v_lbe;
-		logic  [3:0]  v_nl;
-		logic         v_lvalid, v_wtake, v_pri;
-		logic [255:0] v_wdata;
 		assign x_burstcnt = 8'd0;
 		assign x_addr     = 29'd0;
 		assign x_rd       = 1'b0;
@@ -128,19 +121,14 @@ module vidload_top #(
 			.m_nl(v_nl), .m_pri(v_pri), .m_lbe(v_lbe), .m_wdata(v_wdata), .m_ack(v_ack), .m_rdata(b_rdata),
 			.m_lvalid(v_lvalid), .m_wtake(v_wtake)
 		);
-		gb_mem_arb arb (
-			.clk(clk), .reset(init),
-			.a_req(v_req), .a_we(v_we), .a_line(v_line), .a_addr(v_addr), .a_be(v_be), .a_nl(v_nl), .a_pri(v_pri), .a_lbe(v_lbe),
-			.a_wdata(v_wdata), .a_ack(v_ack), .a_lvalid(v_lvalid), .a_wtake(v_wtake),
-			.b_req, .b_we, .b_line, .b_addr, .b_be, .b_lbe(32'hFFFF_FFFF), .b_wdata, .b_ack,
-			.m_req, .m_we, .m_line, .m_addr, .m_be, .m_nl, .m_lbe, .m_wdata, .m_ack, .m_lvalid, .m_wtake
-		);
 	end
 
 	gb_sdram #(.CLK_MHZ(100)) sdram (
 		.clk, .init, .ready,
-		.req(m_req), .we(m_we), .line(m_line), .addr(m_addr), .be(m_be), .nl(m_nl), .lbe(m_lbe), .wdata(m_wdata),
-		.ack(m_ack), .rdata(b_rdata), .lvalid(m_lvalid), .wtake(m_wtake),
+		.a_req(v_req), .a_we(v_we), .a_line(v_line), .a_addr(v_addr), .a_be(v_be), .a_nl(v_nl), .a_pri(v_pri), .a_lbe(v_lbe),
+		.a_wdata(v_wdata), .a_ack(v_ack), .a_lvalid(v_lvalid), .a_wtake(v_wtake),
+		.b_req, .b_we, .b_line, .b_addr, .b_be, .b_lbe(32'hFFFF_FFFF), .b_wdata, .b_ack,
+		.rdata(b_rdata),
 		.up_wr(1'b0), .up_addr(27'd0), .up_data(8'd0), .up_busy(),
 		.SDRAM_A, .SDRAM_BA, .SDRAM_nCS, .SDRAM_nRAS, .SDRAM_nCAS, .SDRAM_nWE,
 		.SDRAM_DQML, .SDRAM_DQMH, .SDRAM_CKE, .dq_out, .dq_oe, .dq_in

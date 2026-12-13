@@ -1,7 +1,7 @@
 // ============================================================================
 // gb_vram_port.sv: Taos's VRAM, the machine's DDR3 port (MiSTer's DDRAM:
 // Avalon bursts of 64-bit beats), on the SDRAM controller's memory port
-// (gb_sdram, through gb_mem_arb: 32-byte lines, several to a request).
+// (gb_sdram's port A: 32-byte lines, several to a request).
 //
 // On MiSTer the Pippin keeps its 1 MB of VRAM in DDR3 at byte 3000_0000
 // (Pippin_taosvideo DDR_BASE). Here it is SDRAM chip 1: VBASE + (ddr_addr -
@@ -24,7 +24,7 @@
 //     to the line a CPU read wants), and each line's beats are given as it
 //     comes. Busy is high for the burst.
 //
-// The CPU's requests (gb_mem_arb's other master) go first unless every slot
+// The CPU's requests (gb_sdram's port B) go first unless every slot
 // is taken (m_pri): the CPU waits for its lines, the posted writes do not.
 // sim/vidload measures it all against a model of MiSTer's memory.
 //
