@@ -17,7 +17,7 @@ more than the framework's own frame buffers can hold.
 | Picture | 640 x 480, one to one on the 800 x 480 panel, kept by the core in two frames of its own (framework patches, section 4) |
 | Framework | v1.1.0 (`ea5a519`) with the Minimig port's five patches in `patches/framework/`, applied by `tools/patch_framework.sh` |
 | Licence | GPL-3.0-or-later. The machine is GPL-2.0-or-later (as the 7300 core), the Minimig patches and any code taken from that port are GPL-3.0-or-later, and the framework is used modified under its GPL-2.0-or-later option |
-| Repository | Local only until further along: no push |
+| Repository | https://github.com/danifunker/BandaiPippin_GameBub (0.9.0, 2026-12-15, a preview) |
 
 ## 2. Budget
 
