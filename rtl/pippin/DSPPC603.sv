@@ -850,13 +850,32 @@ assign btb_new_meta = {btb_we, btb_wtag, btb_wcnt,                            //
                        cf_cand ? ex_dec.bi : ex_cf_bi,
                        cf_cand ? ex_insn[12:11] : ex_cf_bh};
 
+// Game Bub: the write a clock after EX decides it (import_pippin.py, patch_btb_write_late)
+logic                    btb_wr_meta_d, btb_wway_d, btb_wtgt_d;
+logic [BTB_SET_BITS-1:0] btb_widx_d;
+btb_meta_t               btb_new_meta_d;
+logic [29:0]             btb_wtgt_data_d;
+always_ff @(posedge clk) begin
+	btb_wr_meta_d   <= btb_wr_meta & ~reset;
+	btb_wtgt_d      <= btb_we & btb_wtgt & ~reset;
+	btb_wway_d      <= btb_wway;
+	btb_widx_d      <= btb_widx;
+	btb_new_meta_d  <= btb_new_meta;
+	btb_wtgt_data_d <= btb_wtgt_data;
+end
+// The metadata RAMs' one write port: the sweep's address and zeros, else the write's
+wire [BTB_SET_BITS-1:0] btb_meta_widx = btb_sweep ? btb_sweep_idx : btb_widx_d;
+wire btb_meta_we0 = btb_sweep | (btb_wr_meta_d & ~btb_wway_d);
+wire btb_meta_we1 = btb_sweep | (btb_wr_meta_d & btb_wway_d);
+wire [$bits(btb_meta_t)-1:0] btb_meta_wdata = btb_sweep ? '0 : btb_new_meta_d;
+
 // Whether the row read at this edge is the row written: the candidates
 // compared in parallel, the late grant/redirect control only selects.
 wire [BTB_SET_BITS-1:0] btb_next_idx = btb_pred_idx;
-(* keep = "true" *) wire btb_write_current = (btb_widx == btb_idx);
-(* keep = "true" *) wire btb_write_next = (btb_widx == btb_next_idx);
-(* keep = "true" *) wire btb_write_tgt = (btb_widx == btb_tgt_idx);
-(* keep = "true" *) wire btb_write_seq = (btb_widx == btb_seq_idx);
+(* keep = "true" *) wire btb_write_current = (btb_widx_d == btb_idx);
+(* keep = "true" *) wire btb_write_next = (btb_widx_d == btb_next_idx);
+(* keep = "true" *) wire btb_write_tgt = (btb_widx_d == btb_tgt_idx);
+(* keep = "true" *) wire btb_write_seq = (btb_widx_d == btb_seq_idx);
 wire btb_write_read = btb_rd_redir ? (br_taken ? btb_write_tgt : btb_write_seq) :
                       ahead_go ? btb_write_next : btb_write_current;
 
@@ -881,19 +900,15 @@ always_ff @(posedge clk) begin
 	// row index before comparison puts late fetch control in front of the
 	// equality check and its forwarding registers. (A clear is a write of
 	// the row with validity off.)
-	btb_forward0 <= btb_wr_meta & ~btb_wway & btb_write_read & ~reset;
-	btb_forward1 <= btb_wr_meta & btb_wway & btb_write_read & ~reset;
-	btb_write_meta <= btb_new_meta;
-	if (btb_sweep) begin
-		btb_meta0[btb_sweep_idx] <= '0;
-		btb_meta1[btb_sweep_idx] <= '0;
-	end
-	else begin
-		if (btb_wr_meta & ~btb_wway) btb_meta0[btb_widx] <= btb_new_meta;
-		if (btb_wr_meta & btb_wway) btb_meta1[btb_widx] <= btb_new_meta;
-	end
-	if (btb_we & btb_wtgt & ~btb_wway) btb_target0[btb_widx] <= btb_wtgt_data;
-	if (btb_we & btb_wtgt & btb_wway) btb_target1[btb_widx] <= btb_wtgt_data;
+	btb_forward0 <= btb_wr_meta_d & ~btb_wway_d & btb_write_read & ~reset;
+	btb_forward1 <= btb_wr_meta_d & btb_wway_d & btb_write_read & ~reset;
+	btb_write_meta <= btb_new_meta_d;
+	// one write port (the reset's sweep is a write of zeros through it): see
+	// patch_btb_meta_one_port
+	if (btb_meta_we0) btb_meta0[btb_meta_widx] <= btb_meta_wdata;
+	if (btb_meta_we1) btb_meta1[btb_meta_widx] <= btb_meta_wdata;
+	if (btb_wtgt_d & ~btb_wway_d) btb_target0[btb_widx_d] <= btb_wtgt_data_d;
+	if (btb_wtgt_d & btb_wway_d) btb_target1[btb_widx_d] <= btb_wtgt_data_d;
 	// replacement order a cycle late (a hint): the late commit decision
 	// enables only these three registers, not the LRU array's write
 	btb_lru_we  <= btb_we & ~reset;

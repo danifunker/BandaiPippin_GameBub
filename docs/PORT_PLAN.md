@@ -17,7 +17,7 @@ more than the framework's own frame buffers can hold.
 | Picture | 640 x 480, one to one on the 800 x 480 panel, kept by the core in two frames of its own (framework patches, section 4) |
 | Framework | v1.1.0 (`ea5a519`) with the Minimig port's five patches in `patches/framework/`, applied by `tools/patch_framework.sh` |
 | Licence | GPL-3.0-or-later. The machine is GPL-2.0-or-later (as the 7300 core), the Minimig patches and any code taken from that port are GPL-3.0-or-later, and the framework is used modified under its GPL-2.0-or-later option |
-| Repository | https://github.com/danifunker/BandaiPippin_GameBub (0.9.0, 2026-12-15, a preview) |
+| Repository | https://github.com/danifunker/BandaiPippin_GameBub (0.9.0 and 0.9.1, 2026-12-15, previews) |
 
 ## 2. Budget
 
@@ -261,3 +261,22 @@ Another disc is chosen in the menu, which restarts the Pippin with it.
 
 Simulation follows the Mac LC port: a Verilator bench of the whole Game Bub
 top with an MCU model, booting the ROM to its first picture.
+
+## 9. The CPU fixes from the 7300 port (0.9.1, 2026-12-15)
+
+The Power Macintosh 7300 port (`../PowerMac7300_GameBub`) runs the same
+DSPPC603, imported from the same MiSTer commit. Its first days on the board
+found a fault in Vivado's build of the CPU that no simulation shows, and
+`scripts/import_pippin.py` now has the same three patches:
+
+| Patch | What |
+|---|---|
+| `patch_btb_meta_one_port` (in `patch_btb_write_late`'s text) | The BTB's metadata RAMs had two writers, the reset's sweep and the update: Vivado built true dual-port RAMs, whose read is undefined when it meets a write to the same row (Synth 8-6430). On the 7300 a false hit sent a folded branch to another entry's target (Open Firmware's black screen). Now one write port, the sweep's zeros through it |
+| `patch_btb_write_late` | The BTB's writes a clock after EX decides them (a timing fix at the 7300's 75 MHz, and the registered write the one port uses) |
+| `patch_fpu_sticky` | The divider's sticky bit compared beside its last subtraction (timing; the same value) |
+
+`rtl/pippin/DSPPC603.sv` and `DSPPC603_fpu.sv` are now the 7300 port's
+files, but for one comment. Synthesis no longer warns of a collision in the
+BTB's RAMs (8-6430 is left only on the framework's overlay frame buffer).
+Build: all timing met (WNS +0.155 ns), 48,851 LUTs (77 %), 100.5 block RAM
+tiles of 135. Not yet tried on the board.

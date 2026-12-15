@@ -4,7 +4,7 @@
 		"id": "danifunker.BandaiPippin",
 		"name": "Bandai Pippin",
 		"author": "Dani Sarfati",
-		"version": "0.9.0",
+		"version": "0.9.1",
 		"release_date": "2026-12-15",
 		"description": "Apple/Bandai Pippin (@WORLD / Atmark, 1996): a PowerPC 603 at its own 66.67 MHz. Preview: no saves yet. Needs a Pippin boot ROM (Kinka 1.0, 1.2, 1.3 or GM flash).",
 		"url": "https://github.com/danifunker/BandaiPippin_GameBub",

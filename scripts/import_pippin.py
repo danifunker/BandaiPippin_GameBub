@@ -186,11 +186,122 @@ def patch_btb_meta(text):
     sets); a packed vector of the struct's width is the same RAM, and the
     assignments to and from btb_meta_t are between packed types.
     """
-    return replace_once(
+    text = replace_once(
         text,
         '(* ramstyle = "no_rw_check" *) btb_meta_t btb_meta0 [BTB_SETS], btb_meta1 [BTB_SETS];\n',
         '(* ramstyle = "no_rw_check" *) logic [$bits(btb_meta_t)-1:0] btb_meta0 [BTB_SETS], btb_meta1 [BTB_SETS];\n',
         "DSPPC603.sv: btb_meta declaration")
+    return patch_btb_write_late(text)
+
+
+def patch_btb_meta_one_port(text):
+    """(Documentation only: the change is in patch_btb_write_late's text.)
+
+    The metadata RAMs had two writers at two addresses, the reset's sweep
+    (btb_sweep_idx) and the update (btb_widx_d): Vivado built each as a true
+    dual-port block RAM, whose read returns undefined data when it meets a
+    write to the same row in the same clock (Synth 8-6430, "may get memory
+    collision error"). Verilator returns the old row, so every simulation
+    passed; on the board a corrupted row was a false hit, and a folded
+    branch went to another entry's target (FF80B8A0 to FF80AE50 in Open
+    Firmware's FCode evaluator, then its DSI: the black screen, 2026-12-14).
+    With the sweep through the update's port (its address and zeros) each
+    RAM has one write port, which Vivado builds as the target RAMs beside
+    them: simple dual-port, the write port read-first, collision-safe.
+    """
+    return text
+
+
+def patch_btb_write_late(text):
+    """The BTB's writes a clock after EX decides them.
+
+    The write's enable and its entry's valid bit come from EX's commit (ex_final,
+    behind the instruction leaving EX, a fanout of 122) and went into the BTB's
+    LUT RAMs in the same clock: -0.23 ns at the 7300 port's 75 MHz (and part
+    of the one-port write above). Registered, they are
+    written a clock later; the forwarding of a write to the row being read
+    compares the registered index. A fetch in that clock may still see the
+    old entry, which EX checks as it checks any prediction (and a folded
+    branch's entry carries the fold epoch, so an icbi still retires it).
+    """
+    text = replace_once(
+        text,
+        "// Whether the row read at this edge is the row written: the candidates\n",
+        "// Game Bub: the write a clock after EX decides it (import_pippin.py, patch_btb_write_late)\n"
+        "logic                    btb_wr_meta_d, btb_wway_d, btb_wtgt_d;\n"
+        "logic [BTB_SET_BITS-1:0] btb_widx_d;\n"
+        "btb_meta_t               btb_new_meta_d;\n"
+        "logic [29:0]             btb_wtgt_data_d;\n"
+        "always_ff @(posedge clk) begin\n"
+        "\tbtb_wr_meta_d   <= btb_wr_meta & ~reset;\n"
+        "\tbtb_wtgt_d      <= btb_we & btb_wtgt & ~reset;\n"
+        "\tbtb_wway_d      <= btb_wway;\n"
+        "\tbtb_widx_d      <= btb_widx;\n"
+        "\tbtb_new_meta_d  <= btb_new_meta;\n"
+        "\tbtb_wtgt_data_d <= btb_wtgt_data;\n"
+        "end\n"
+        "// The metadata RAMs' one write port: the sweep's address and zeros, else the write's\n"
+        "wire [BTB_SET_BITS-1:0] btb_meta_widx = btb_sweep ? btb_sweep_idx : btb_widx_d;\n"
+        "wire btb_meta_we0 = btb_sweep | (btb_wr_meta_d & ~btb_wway_d);\n"
+        "wire btb_meta_we1 = btb_sweep | (btb_wr_meta_d & btb_wway_d);\n"
+        "wire [$bits(btb_meta_t)-1:0] btb_meta_wdata = btb_sweep ? '0 : btb_new_meta_d;\n\n"
+        "// Whether the row read at this edge is the row written: the candidates\n",
+        "DSPPC603.sv: before the BTB's write compare")
+    for w in ("btb_write_current = (btb_widx == btb_idx)", "btb_write_next = (btb_widx == btb_next_idx)",
+              "btb_write_tgt = (btb_widx == btb_tgt_idx)", "btb_write_seq = (btb_widx == btb_seq_idx)"):
+        text = replace_once(text, w, w.replace("(btb_widx ==", "(btb_widx_d =="), "DSPPC603.sv: " + w)
+    return replace_once(
+        text,
+        "\tbtb_forward0 <= btb_wr_meta & ~btb_wway & btb_write_read & ~reset;\n"
+        "\tbtb_forward1 <= btb_wr_meta & btb_wway & btb_write_read & ~reset;\n"
+        "\tbtb_write_meta <= btb_new_meta;\n"
+        "\tif (btb_sweep) begin\n"
+        "\t\tbtb_meta0[btb_sweep_idx] <= '0;\n"
+        "\t\tbtb_meta1[btb_sweep_idx] <= '0;\n"
+        "\tend\n"
+        "\telse begin\n"
+        "\t\tif (btb_wr_meta & ~btb_wway) btb_meta0[btb_widx] <= btb_new_meta;\n"
+        "\t\tif (btb_wr_meta & btb_wway) btb_meta1[btb_widx] <= btb_new_meta;\n"
+        "\tend\n"
+        "\tif (btb_we & btb_wtgt & ~btb_wway) btb_target0[btb_widx] <= btb_wtgt_data;\n"
+        "\tif (btb_we & btb_wtgt & btb_wway) btb_target1[btb_widx] <= btb_wtgt_data;\n",
+        "\tbtb_forward0 <= btb_wr_meta_d & ~btb_wway_d & btb_write_read & ~reset;\n"
+        "\tbtb_forward1 <= btb_wr_meta_d & btb_wway_d & btb_write_read & ~reset;\n"
+        "\tbtb_write_meta <= btb_new_meta_d;\n"
+        "\t// one write port (the reset's sweep is a write of zeros through it): see\n"
+        "\t// patch_btb_meta_one_port\n"
+        "\tif (btb_meta_we0) btb_meta0[btb_meta_widx] <= btb_meta_wdata;\n"
+        "\tif (btb_meta_we1) btb_meta1[btb_meta_widx] <= btb_meta_wdata;\n"
+        "\tif (btb_wtgt_d & ~btb_wway_d) btb_target0[btb_widx_d] <= btb_wtgt_data_d;\n"
+        "\tif (btb_wtgt_d & btb_wway_d) btb_target1[btb_widx_d] <= btb_wtgt_data_d;\n",
+        "DSPPC603.sv: the BTB's writes")
+
+
+def patch_fpu_sticky(text):
+    """The divider's sticky bit compared beside its last subtraction.
+
+    r_sticky was (d_next_b != 0): the second radix-4 step's remainder, behind
+    its subtraction's carry chain, then a 53-bit OR (34 logic levels, -0.17 ns
+    at the 7300 port's 75 MHz). A candidate's low 53 bits are zero exactly when the
+    subtraction's operands agree there, so each candidate's test is an
+    equality of d_r4_b with what it subtracts, made beside the subtraction;
+    the step's own choice picks one. The same value (checked on 5 million
+    operand pairs, 187,000 with a zero remainder).
+    """
+    text = replace_once(
+        text,
+        "wire [56:0] d_quo_next = {d_quo[52:0], d_digit, d_digit_b};\n",
+        "wire [56:0] d_quo_next = {d_quo[52:0], d_digit, d_digit_b};\n"
+        "// Game Bub: d_next_b != 0, each candidate's as an equality beside its subtraction (patch_fpu_sticky)\n"
+        "wire        d_nz_b = ~d_t3_b[55] ? (d_r4_b[52:0] != d_three[52:0]) :\n"
+        "                     ~d_t2_b[55] ? (d_r4_b[52:0] != {mz[51:0], 1'b0}) :\n"
+        "                     ~d_t1_b[55] ? (d_r4_b[52:0] != mz) : (d_r4_b[52:0] != 53'd0);\n",
+        "DSPPC603_fpu.sv: d_quo_next")
+    return replace_once(
+        text,
+        "\t\t\tr_sticky <= (d_next_b != 53'd0);\n",
+        "\t\t\tr_sticky <= d_nz_b;\n",
+        "DSPPC603_fpu.sv: the division's sticky bit")
 
 
 def patch_sdram_oe(text):
@@ -260,6 +371,7 @@ def patch_sdram(text):
 PATCHES = {
     "Pippin_sdram.sv": patch_sdram,
     "DSPPC603_cache_ram.sv": patch_cache_ram,
+    "DSPPC603_fpu.sv": patch_fpu_sticky,
     "DSPPC603_cache.sv": patch_cache_tags,
     "DSPPC603.sv": patch_btb_meta,
     "Pippin_system.sv": patch_system_cpu_params,
