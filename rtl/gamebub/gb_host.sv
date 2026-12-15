@@ -11,7 +11,7 @@
 //   0x0000_0800..0x0000_08FF  read-only status words
 //   0x1000_0000 + n           the boot ROM's byte n (files.json: 4 MB), into
 //                             SDRAM chip 0's top 4 MB (rom_at)
-//   0x2000_0000..0x2000_1FFF  gb_maccd's cache (2048 words): FileRead's data
+//   0x2000_0000..0x2000_7FFF  gb_maccd's cache (8192 words, two ways): FileRead's data
 //   0xF000_0000..0xF000_001C  host->core command opcode, parameters, results
 //   0xF000_1000..0xF000_101C  core->host command opcode, parameters, results
 //
@@ -64,7 +64,7 @@ module gb_host #(
 	// ---- gb_maccd's cache, host port ----
 	output wire        buf_en,
 	output wire        buf_we,
-	output wire [10:0] buf_addr,
+	output wire [12:0] buf_addr,
 	output wire [31:0] buf_wdata,
 	input  wire [31:0] buf_rdata,
 	output reg         mount_req = 1'b0, // pulse: the Pippin starts, look at the CD
@@ -159,7 +159,7 @@ module gb_host #(
 	// drops what the core does not take in time (the Mac LC port's notes).
 	// ---------------------------------------------------------------------
 	wire        is_rom   = (mem_address[31:28] == 4'h1);
-	wire        is_buf   = (mem_address[31:13] == 19'h10000);   // 0x2000_0000..1FFF
+	wire        is_buf   = (mem_address[31:15] == 17'h4000);    // 0x2000_0000..7FFF
 	wire        is_cmd   = (mem_address[31:12] == 20'hF0000) && (mem_address[11:5] == 7'd0);
 	wire        is_ccmd  = (mem_address[31:12] == 20'hF0001) && (mem_address[11:5] == 7'd0);
 	wire        is_local = (mem_address[31:12] == 20'h00000);
@@ -190,7 +190,7 @@ module gb_host #(
 	reg         buf_pend = 1'b0;
 	assign buf_en    = mem_enable && !mem_done && !buf_pend && is_buf && !reset;
 	assign buf_we    = mem_write;
-	assign buf_addr  = mem_address[12:2];
+	assign buf_addr  = mem_address[14:2];
 	assign buf_wdata = mem_dataWrite;
 
 	// core->host command registers: gb_maccd loads the opcode and parameters,

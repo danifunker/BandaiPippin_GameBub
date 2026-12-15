@@ -101,6 +101,7 @@ static enum { H_IDLE, H_WRITE, H_DONE } hs = H_IDLE;
 static uint32_t cp[6];
 static std::vector<uint32_t> hq;     // words to write into the cache
 static size_t hq_i;
+static uint32_t hq_base;              // the FileRead's first word in the cache (its way)
 static uint32_t res[3];
 static int n_reads = 0;
 
@@ -127,7 +128,9 @@ static void host_step()
 			else if (op == 0x0402) {
 				uint64_t off = cp[3] | ((uint64_t)cp[4] << 32);
 				uint32_t len = cp[5];
-				if (cp[2] != 0x20000000) { printf("FileRead to %08x\n", cp[2]); errors++; }
+				if (cp[2] != 0x20000000 && cp[2] != 0x20004000) { printf("FileRead to %08x\n", cp[2]); errors++; }
+				if (len > 16384) { printf("FileRead of %u bytes\n", len); errors++; }
+				hq_base = (cp[2] - 0x20000000) / 4;
 				uint32_t n = off >= f->size() ? 0 : (uint32_t)std::min<uint64_t>(len, f->size() - off);
 				for (uint32_t i = 0; i < n; i += 4) {
 					uint8_t b[4] = {0, 0, 0, 0};
@@ -145,7 +148,7 @@ static void host_step()
 	case H_WRITE:
 		if (hq_i < hq.size()) {
 			top->buf_en = 1; top->buf_we = 1;
-			top->buf_addr = (uint32_t)hq_i; top->buf_wdata = hq[hq_i];
+			top->buf_addr = hq_base + (uint32_t)hq_i; top->buf_wdata = hq[hq_i];
 			hq_i++;
 		} else {
 			top->cc_results[0] = res[0]; top->cc_results[1] = res[1]; top->cc_results[2] = res[2];

@@ -368,7 +368,178 @@ def patch_sdram(text):
     return patch_sdram_line_mask(patch_sdram_oe(text))
 
 
+def patch_scsidisk_audio_first(text):
+    """The CD's audio ahead of the target on the block channel.
+
+    The channel to the card is shared by the drive's data blocks and the CD
+    audio's frames, the target first. On MiSTer the Main answers a block in
+    microseconds and the audio's two frames (27 ms) never run dry; on the
+    Game Bub each block the cache does not hold is a round trip to the MCU
+    and its card, and a long data read (the target asking its next block as
+    it sends one) can keep the audio waiting past its frames: on the Power
+    Macintosh 7300 port the music stuttered while the Mac loaded. The audio
+    asks 75 times a second, and gb_maccd answers a frame from its audio way,
+    so going first costs the data reads little.
+    """
+    old = ("\t\tif (t_rq) begin\n"
+           "\t\t\tc_bwe   <= t_we;   c_bslot <= t_slot; c_bhalf <= t_half; c_blba <= t_lba;\n"
+           "\t\t\tc_baud  <= 1'b0;   c_bfr   <= 1'b0;\n"
+           "\t\t\tc_btog  <= ~c_btog;\n"
+           "\t\t\tch_aud  <= 1'b0;   ch_busy <= 1'b1;\n"
+           "\t\tend\n"
+           "\t\telse if (a_req && !a_done) begin\n"
+           "\t\t\tc_bwe   <= 1'b0;   c_bslot <= 3'd4;   c_bhalf <= a_half; c_blba <= a_lba;\n"
+           "\t\t\tc_baud  <= 1'b1;   c_bfr   <= a_frame;\n"
+           "\t\t\tc_btog  <= ~c_btog;\n"
+           "\t\t\tch_aud  <= 1'b1;   ch_busy <= 1'b1;\n"
+           "\t\tend\n")
+    new = ("\t\t// Game Bub: the audio first (import_pippin.py, patch_scsidisk_audio_first)\n"
+           "\t\tif (a_req && !a_done) begin\n"
+           "\t\t\tc_bwe   <= 1'b0;   c_bslot <= 3'd4;   c_bhalf <= a_half; c_blba <= a_lba;\n"
+           "\t\t\tc_baud  <= 1'b1;   c_bfr   <= a_frame;\n"
+           "\t\t\tc_btog  <= ~c_btog;\n"
+           "\t\t\tch_aud  <= 1'b1;   ch_busy <= 1'b1;\n"
+           "\t\tend\n"
+           "\t\telse if (t_rq) begin\n"
+           "\t\t\tc_bwe   <= t_we;   c_bslot <= t_slot; c_bhalf <= t_half; c_blba <= t_lba;\n"
+           "\t\t\tc_baud  <= 1'b0;   c_bfr   <= 1'b0;\n"
+           "\t\t\tc_btog  <= ~c_btog;\n"
+           "\t\t\tch_aud  <= 1'b0;   ch_busy <= 1'b1;\n"
+           "\t\tend\n")
+    return replace_once(text, old, new, "Pippin_scsidisk.sv: the channel's order")
+
+
+def patch_scsidisk_ring(text):
+    """The CD audio's frames in a ring of 16 (213 ms), not two (27 ms).
+
+    Each audio frame gb_maccd's audio way does not hold is a FileRead: a
+    round trip to the MCU and its card (on the Power Macintosh 7300 port,
+    tens to hundreds of milliseconds when the MCU switched files), longer
+    than two frames. The ring is filled ahead as fast as the channel allows;
+    the playhead the Pippin is told is up to 16 frames ahead of what is
+    heard.
+    """
+    for old, new, what in (
+        ("logic        c_bwe, c_bhalf, c_baud, c_bfr;\n",
+         "logic        c_bwe, c_bhalf, c_baud, c_bfr;\n"
+         "logic [3:0]  c_bfs;                     // Game Bub: an audio frame's slot in the ring\n",
+         "the channel's slot"),
+        ("logic        h_half, h_aud, h_fr;\n",
+         "logic        h_half, h_aud, h_fr;\n"
+         "logic [3:0]  h_fs;\n",
+         "the card side's slot"),
+        ("\t\th_fr       <= c_bfr;\n",
+         "\t\th_fr       <= c_bfr;\n"
+         "\t\th_fs       <= c_bfs;\n",
+         "the slot across"),
+        ("logic [7:0]  frb  [4704];               // the CD's two audio frames\n",
+         "logic [7:0]  frb  [16*2352];            // the CD's audio frames: a ring of 16 (Game Bub)\n",
+         "the ring"),
+        ("wire  [12:0] h_fa   = (h_half ? 13'd2352 : 13'd0) + {1'b0, sd_buff_addr[11:0]};\n",
+         "wire  [15:0] h_fa   = 16'(h_fs) * 16'd2352 + {4'd0, sd_buff_addr[11:0]};\n",
+         "the ring's write address"),
+        ("logic        a_req, a_frame, a_half, a_done;\n",
+         "logic        a_req, a_frame, a_half, a_done;\n"
+         "logic [3:0]  a_slot;\n",
+         "the audio's slot"),
+        ("logic [12:0] fr_ra;\n",
+         "logic [15:0] fr_ra;\n",
+         "the ring's read address"),
+        ("\t\t\tc_baud  <= 1'b1;   c_bfr   <= a_frame;\n",
+         "\t\t\tc_baud  <= 1'b1;   c_bfr   <= a_frame;   c_bfs <= a_slot;\n",
+         "the request's slot"),
+        ("\tc_bfr   = 1'b0;\n",
+         "\tc_bfr   = 1'b0;\n"
+         "\tc_bfs   = 4'd0;\n",
+         "the slot's start"),
+        ("\t.a_req, .a_lba, .a_frame, .a_half, .a_done,\n",
+         "\t.a_req, .a_lba, .a_frame, .a_half, .a_slot, .a_done,\n",
+         "the audio's port"),
+    ):
+        text = replace_once(text, old, new, "Pippin_scsidisk.sv: " + what)
+    return text
+
+
+def patch_scsidisk(text):
+    return patch_scsidisk_ring(patch_scsidisk_audio_first(text))
+
+
+def patch_cdaudio_ring(text):
+    """The player's half of patch_scsidisk_ring: the ring's slots."""
+    for old, new, what in (
+        ("\toutput logic        a_half,\n",
+         "\toutput logic        a_half,\n"
+         "\toutput logic [3:0]  a_slot,         // Game Bub: the slot in a ring of 16 frames\n",
+         "the slot's port"),
+        ("\toutput logic [12:0] fr_ra,\n",
+         "\toutput logic [15:0] fr_ra,\n",
+         "the ring's read address"),
+        ("logic [1:0]  fr_valid;\n",
+         "logic [15:0] fr_valid;\n"
+         "logic [3:0]  wp;                       // the next slot to fill\n",
+         "the ring's slots"),
+        ("logic        flush, flush_half;\n",
+         "logic        flush;\n"
+         "logic [3:0]  flush_half;\n",
+         "the flush's slot"),
+        ("logic        frame_done, done_half;\n",
+         "logic        frame_done;\n"
+         "logic [3:0]  done_half;\n",
+         "the played slot"),
+        ("else if (playing && mounted && toc_ready && !(&fr_valid) && hold == 0) begin\n"
+         "\t\t\t\ta_req <= 1'b1; a_lba <= FRAME_BLK; a_frame <= 1'b1; a_half <= fr_valid[0];\n",
+         "else if (playing && mounted && toc_ready && !fr_valid[wp] && hold == 0) begin\n"
+         "\t\t\t\ta_req <= 1'b1; a_lba <= FRAME_BLK; a_frame <= 1'b1; a_half <= wp[0]; a_slot <= wp;\n",
+         "a frame asked while a slot is free"),
+        ("if (st_byte != 8'd0) begin fr_valid <= 2'b00; flush <= 1'b1; flush_half <= 1'b0; end\n",
+         "if (st_byte != 8'd0) begin fr_valid <= '0; flush <= 1'b1; flush_half <= 4'd0; wp <= 4'd0; end\n",
+         "a stop empties the ring"),
+        ("\t\t\t\t\tfr_valid   <= a_half ? 2'b10 : 2'b01;\n"
+         "\t\t\t\t\tflush      <= 1'b1;\n"
+         "\t\t\t\t\tflush_half <= a_half;\n"
+         "\t\t\t\tend\n"
+         "\t\t\t\telse fr_valid[a_half] <= 1'b1;\n",
+         "\t\t\t\t\tfr_valid   <= 16'd1 << a_slot;\n"
+         "\t\t\t\t\tflush      <= 1'b1;\n"
+         "\t\t\t\t\tflush_half <= a_slot;\n"
+         "\t\t\t\t\twp         <= a_slot + 4'd1;\n"
+         "\t\t\t\tend\n"
+         "\t\t\t\telse if (a_slot == wp) begin   // not a frame asked before a stop\n"
+         "\t\t\t\t\tfr_valid[a_slot] <= 1'b1;\n"
+         "\t\t\t\t\twp <= a_slot + 4'd1;\n"
+         "\t\t\t\tend\n",
+         "a frame into its slot"),
+        ("\t\t\tast <= 8'd5; fr_valid <= 2'b00; flush <= 1'b1; flush_half <= 1'b0;\n",
+         "\t\t\tast <= 8'd5; fr_valid <= '0; flush <= 1'b1; flush_half <= 4'd0; wp <= 4'd0;\n",
+         "a stop empties the ring (2)"),
+        ("\t\tas <= A_IDLE; a_req <= 1'b0; a_frame <= 1'b0; a_half <= 1'b0; a_lba <= '0;\n"
+         "\t\tast <= 8'd5; st_pend <= 1'b0; fr_valid <= 2'b00; gen_r <= '0; hold <= '0;\n"
+         "\t\tflush <= 1'b0; flush_half <= 1'b0;",
+         "\t\tas <= A_IDLE; a_req <= 1'b0; a_frame <= 1'b0; a_half <= 1'b0; a_lba <= '0;\n"
+         "\t\ta_slot <= '0; wp <= '0;\n"
+         "\t\tast <= 8'd5; st_pend <= 1'b0; fr_valid <= '0; gen_r <= '0; hold <= '0;\n"
+         "\t\tflush <= 1'b0; flush_half <= '0;",
+         "the reset"),
+        ("logic        play_half;\n",
+         "logic [3:0]  play_half;\n",
+         "the playing slot"),
+        ("wire  [12:0] fbase = play_half ? 13'd2352 : 13'd0;\n",
+         "wire  [15:0] fbase = 16'(play_half) * 16'd2352;\n",
+         "the playing slot's base"),
+        ("\t\t\t\t\t\tplay_half  <= ~play_half;\n",
+         "\t\t\t\t\t\tplay_half  <= play_half + 4'd1;\n",
+         "the next slot"),
+        ("sph <= '0; play_half <= 1'b0; frame_done <= 1'b0; done_half <= 1'b0;",
+         "sph <= '0; play_half <= '0; frame_done <= 1'b0; done_half <= '0;",
+         "the player's reset"),
+    ):
+        text = replace_once(text, old, new, "Pippin_cdaudio.sv: " + what)
+    return text
+
+
 PATCHES = {
+    "Pippin_scsidisk.sv": patch_scsidisk,
+    "Pippin_cdaudio.sv": patch_cdaudio_ring,
     "Pippin_sdram.sv": patch_sdram,
     "DSPPC603_cache_ram.sv": patch_cache_ram,
     "DSPPC603_fpu.sv": patch_fpu_sticky,

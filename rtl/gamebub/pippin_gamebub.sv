@@ -135,7 +135,7 @@ module pippin_gamebub #(
 	wire [191:0] cc_params;
 	wire  [95:0] cc_results;
 	wire        buf_en, buf_we;
-	wire [10:0] buf_addr;
+	wire [12:0] buf_addr;
 	wire [31:0] buf_wdata, buf_rdata, dbg_cd;
 	wire  [7:0] host_ram_mb;
 	wire  [2:0] host_mon_id;

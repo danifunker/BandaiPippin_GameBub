@@ -17,7 +17,7 @@ more than the framework's own frame buffers can hold.
 | Picture | 640 x 480, one to one on the 800 x 480 panel, kept by the core in two frames of its own (framework patches, section 4) |
 | Framework | v1.1.0 (`ea5a519`) with the Minimig port's five patches in `patches/framework/`, applied by `tools/patch_framework.sh` |
 | Licence | GPL-3.0-or-later. The machine is GPL-2.0-or-later (as the 7300 core), the Minimig patches and any code taken from that port are GPL-3.0-or-later, and the framework is used modified under its GPL-2.0-or-later option |
-| Repository | https://github.com/danifunker/BandaiPippin_GameBub (0.9.0 and 0.9.1, 2026-12-15, previews) |
+| Repository | https://github.com/danifunker/BandaiPippin_GameBub (0.9.0 to 0.9.2, 2026-12-15, previews) |
 
 ## 2. Budget
 
@@ -214,8 +214,9 @@ blob's header is read at `7FFF0000`.
 `.cue` through `gb_cue`, raw or 2048-byte sectors, the MCU's FileRead) is the
 Mac LC port's `gb_blockdev`; the answers and the audio player (playhead,
 scan, the volume and channel routing of MODE SELECT page 0E) are
-`mac_cdrom_resp.cpp` and `mac_cdrom_play.cpp`, byte for byte. Its cache is 8
-KiB of the file at a time, one FileRead per 8 KiB of a data or audio stream.
+`mac_cdrom_resp.cpp` and `mac_cdrom_play.cpp`, byte for byte. Its cache is
+two ways of 16 KiB (since 0.9.2; 8 KiB before), the data reads' and the audio
+frames', one FileRead per 16 KiB of a stream (section 10).
 
 `sim/maccd/run.sh` checks it against those two files themselves (copied to
 `sim/maccd/ref/`): an MCU model serves a four-track `.cue`/`.bin` (a data
@@ -280,3 +281,33 @@ files, but for one comment. Synthesis no longer warns of a collision in the
 BTB's RAMs (8-6430 is left only on the framework's overlay frame buffer).
 Build: all timing met (WNS +0.155 ns), 48,851 LUTs (77 %), 100.5 block RAM
 tiles of 135. Not yet tried on the board.
+
+## 10. The CD's reads from the 7300 port (0.9.2, 2026-12-15)
+
+On the 7300 port the CD audio cracked while the Mac loaded: each block the
+cache does not hold is a FileRead, a round trip to the MCU and its card, and
+the audio's two frames (27 ms) ran dry behind them. The Pippin reads one
+file (no hard disk, so none of the 7300's switches between files), but its
+data and its audio are two streams at two places in that file, through one
+8 KiB cache. 0.9.2 takes the 7300's changes:
+
+| Change | Where |
+|---|---|
+| The audio first on the drive's channel | `patch_scsidisk_audio_first` (`Pippin_scsidisk.sv`) |
+| The audio's frames in a ring of 16 (213 ms), not two | `patch_scsidisk_ring`, `patch_cdaudio_ring` |
+| The cache two ways of 16 KiB (the 7300's are 32 KiB): way 0 the data (and the .cue, the raw sniff), way 1 the audio frames | `gb_maccd.sv` (`BUF_AW` 13, `q_way`); `gb_host` maps 0x2000_0000..7FFF |
+| The disc's files at up to 15,000 KB/s (the MCU's 20 MHz SPI; the default 5,000 is 10 MHz) | `metadata/files.json`, `max_transfer_speed` |
+
+The patched `Pippin_scsidisk.sv` and `Pippin_cdaudio.sv` differ from the
+MiSTer files exactly as the 7300 port's do from theirs. `sim/cdaudio/run.sh`
+(the 7300 port's bench, at 66.67 MHz) plays 239 frames in 3 s through 150 ms
+stalls every 30 frames; the longest gap between frames is 891,829 clocks (a
+frame is 888,888: the player's own 0.3 %), a seek plays at once, a stop with
+a frame in flight does not wedge the ring. `sim/maccd/run.sh` passes for both
+host byte orders (74 FileReads for the data, 190 for the player).
+
+Build: all timing met (WNS +0.168 ns), 48,961 LUTs, 120.5 block RAM tiles of
+135. The ring is 16 tiles (Vivado builds its 36 K x 8 as 16 RAMB36) and the
+cache 8; with 32 KiB ways (16 tiles) the build had 128.5 tiles and missed
+the memory clock by 0.012 ns in `gb_sdram`, a path the change does not touch.
+Not yet tried on the board.

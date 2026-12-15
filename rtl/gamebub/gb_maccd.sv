@@ -38,10 +38,16 @@
 // slot 4's img_mounted is pulsed with its size (0: no disc).
 //
 // FILE BYTES. FileRead (HostV0 core->host commands, through gb_host's
-// registers at 0xF000_1000) puts up to 8 KiB from any offset into the cache,
-// which gb_host maps at 0x2000_0000. The cache holds one run of the file;
-// a request inside it is served from it, so a stream of reads (data or
-// audio) costs one FileRead per 8 KiB.
+// registers at 0xF000_1000) puts up to 16 KiB from any offset into the cache,
+// which gb_host maps at 0x2000_0000. The cache is two ways of 16 KiB, each
+// one run of the file: way 0 the data reads (and the .cue, and the sniff of
+// a raw image), way 1 the audio frames, so data read while the CD plays
+// does not throw out the music's run (and the other way round). A request
+// inside a way's run is served from it: a stream costs one FileRead per
+// 16 KiB. Each FileRead is a round trip to the MCU and its card, so the
+// fewer the better (from the Power Macintosh 7300 port, 2026-12-14, whose
+// ways are 32 KiB: the Pippin has no hard disk to switch files with, and
+// its block RAM is short).
 //
 // The other slots are never mounted (no hard disks, Toolbox or changer):
 // a request on one is answered with zeros.
@@ -51,7 +57,7 @@
 `default_nettype none
 
 module gb_maccd #(
-	parameter integer BUF_AW = 11             // the cache: 2^BUF_AW words (8 KiB)
+	parameter integer BUF_AW = 13             // the cache: 2^BUF_AW words (32 KiB), two ways of half
 )(
 	input  wire        clk,
 	input  wire        reset,
@@ -93,7 +99,8 @@ module gb_maccd #(
 	localparam [15:0] OP_FILE_READ     = 16'h0402;
 	localparam [31:0] FILE_CD = 32'd0, FILE_CUE = 32'd5, FILE_BIN = 32'd6;
 	localparam [31:0] BUF_HOST    = 32'h2000_0000;
-	localparam [31:0] CACHE_BYTES = 32'd4 << BUF_AW;
+	localparam [31:0] WAY_BYTES   = 32'd4 << (BUF_AW - 1);
+	localparam [31:0] CACHE_BYTES = WAY_BYTES;                      // a fill: one way
 	localparam [31:0] CUE_MAX     = 32'd65536;          // a longer .cue is not one
 	// track modes (gb_cue.sv)
 	localparam [2:0] M_AUDIO = 3'd0, M1_2352 = 3'd1, M1_2048 = 3'd2,
@@ -382,17 +389,18 @@ module gb_maccd #(
 	endtask
 
 	// ---- the cache's run ----
-	reg         cache_valid;
-	reg  [31:0] cache_off;            // the file offset of its first byte
-	reg  [13:0] cache_len;            // its bytes
+	reg  [1:0]  cache_valid;          // way 0: data, way 1: audio frames
+	reg  [31:0] cache_off [2];        // the file offset of its first byte
+	reg  [15:0] cache_len [2];        // its bytes
+	reg         q_way;                // the request's way
 	reg  [31:0] q_off;                // a request: these bytes of the file
 	reg  [13:0] q_need;
 	reg         dz;                   // the request is answered with zeros
 	reg  [BUF_AW-1:0] wbase;          // the request's first word in the cache
-	reg  [13:0] avail;                // ... and the bytes the cache has from there
+	reg  [15:0] avail;                // ... and the bytes the cache has from there
 	wire [32:0] q_end     = {1'b0, q_off} + {19'd0, q_need};
-	wire [32:0] cache_end = {1'b0, cache_off} + {19'd0, cache_len};
-	wire        cache_hit = cache_valid && q_off >= cache_off && q_end <= cache_end;
+	wire [32:0] cache_end = {1'b0, cache_off[q_way]} + {17'd0, cache_len[q_way]};
+	wire        cache_hit = cache_valid[q_way] && q_off >= cache_off[q_way] && q_end <= cache_end;
 	wire [31:0] f_left    = cd_f0_size - q_off;
 	wire [31:0] fetch_len = ((f_left > CACHE_BYTES) ? CACHE_BYTES : f_left) & ~32'd3;
 
@@ -781,7 +789,7 @@ module gb_maccd #(
 			cue_eof       <= 1'b0;
 			cue_raw_v     <= 1'b0;
 			cue_fin_v     <= 1'b0;
-			cache_valid   <= 1'b0;
+			cache_valid   <= 2'b00;
 			msf_go        <= 1'b0;
 			tk            <= 7'd0;
 			cnt_rd        <= 16'd0;
@@ -815,7 +823,7 @@ module gb_maccd #(
 			S_IDLE: begin
 				if (mount_pending) begin
 					mount_pending <= 1'b0;
-					cache_valid   <= 1'b0;
+					cache_valid   <= 2'b00;
 					cd_ok         <= 1'b0;
 					has_audio     <= 1'b0;
 					cue_clr       <= 1'b1;
@@ -862,6 +870,7 @@ module gb_maccd #(
 				end else if (lba[31:30] == 2'b00 && data_in) begin
 					q_off  <= data_off;
 					q_need <= 14'd512;
+					q_way  <= 1'b0;
 					q_ret  <= D_GO;
 					st     <= S_ENSURE;
 				end else begin
@@ -878,15 +887,15 @@ module gb_maccd #(
 					dz <= 1'b1;
 					st <= q_ret;
 				end else begin
-					cache_valid <= 1'b0;
-					issue(OP_FILE_READ, {29'd0, cd_file}, BUF_HOST, q_off, 0, fetch_len, S_FETCHED);
+					cache_valid[q_way] <= 1'b0;
+					issue(OP_FILE_READ, {29'd0, cd_file}, q_way ? BUF_HOST + WAY_BYTES : BUF_HOST, q_off, 0, fetch_len, S_FETCHED);
 				end
 			end
 			S_FETCHED: begin
 				if (cc_ok && cc_r1 != 32'd0) begin
-					cache_valid <= 1'b1;
-					cache_off   <= q_off;
-					cache_len   <= (cc_r1 > CACHE_BYTES) ? CACHE_BYTES[13:0] : cc_r1[13:0];
+					cache_valid[q_way] <= 1'b1;
+					cache_off[q_way]   <= q_off;
+					cache_len[q_way]   <= (cc_r1 > CACHE_BYTES) ? CACHE_BYTES[15:0] : cc_r1[15:0];
 					st          <= S_BASE;
 				end else begin
 					cnt_err <= cnt_err + 8'd1;
@@ -895,8 +904,8 @@ module gb_maccd #(
 				end
 			end
 			S_BASE: begin
-				wbase <= 32'(q_off - cache_off) >> 2;
-				avail <= 14'(cache_end - {1'b0, q_off});
+				wbase <= {q_way, (BUF_AW-1)'((q_off - cache_off[q_way]) >> 2)};
+				avail <= 16'(cache_end - {1'b0, q_off});
 				st    <= q_ret;
 			end
 
@@ -910,7 +919,7 @@ module gb_maccd #(
 					q  <= 32'd0;
 					st <= D_B;
 				end else begin
-					b_addr <= wbase + wi[BUF_AW-1:0];
+					b_addr <= wbase + BUF_AW'(wi);
 					st     <= D_W1;
 				end
 			end
@@ -975,6 +984,7 @@ module gb_maccd #(
 			F_AOFF: begin
 				q_off  <= aud_off;
 				q_need <= 14'd2352;
+				q_way  <= 1'b1;
 				q_ret  <= F_GO;
 				st     <= S_ENSURE;
 			end
@@ -987,7 +997,7 @@ module gb_maccd #(
 					q  <= 32'd0;
 					st <= F_MUL;
 				end else begin
-					b_addr <= wbase + wi[BUF_AW-1:0];
+					b_addr <= wbase + BUF_AW'(wi);
 					st     <= F_W1;
 				end
 			end
@@ -1338,6 +1348,7 @@ module gb_maccd #(
 			end
 			S_CUE_RD: begin
 				cw <= '0;
+				cache_valid[0] <= 1'b0;            // the cue's bytes go into the data way
 				if (cue_size - cue_off >= 32'd4) begin
 					// whole words only: the host may not deliver a last partial word
 					cue_len <= ((cue_size - cue_off) > CACHE_BYTES) ? CACHE_BYTES : ((cue_size - cue_off) & ~32'd3);
@@ -1412,6 +1423,7 @@ module gb_maccd #(
 				raw_sync  <= 1'b0;
 				raw_modeb <= 8'd0;
 				cw        <= '0;
+				cache_valid[0] <= 1'b0;
 				if (cd_f0_size >= 32'd16)
 					issue(OP_FILE_READ, FILE_CD, BUF_HOST, 0, 0, 16, S_RAW_GOT);
 				else
