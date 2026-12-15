@@ -36,19 +36,19 @@ It is a port of the [MiSTer Bandai Pippin core](https://github.com/MiSTer-devel/
 
 ### The ROM
 
-Each of these boots on the MiSTer core this one comes from. The checksums are
-from MAME's Pippin driver and from the MiSTer core's ROM notes.
+Each of these boots on the MiSTer core this one comes from.
 
-| ROM | Apple checksum (first 4 bytes) | CRC32 | SHA-1 |
-|---|---|---|---|
-| Kinka 1.3 (1996-09-20, recommended) | `3E6B3EE4` | `87a1337d` | `8e512af6e34dd823f3defec77d43ecbff1ecad54` |
-| Kinka 1.2 (1996-06-28) | `3E10E14C` | `4fead4b3` | `3fa02e9b0fa702ac6e02edc08911eac8b50e2d1f` |
-| Kinka 1.0 | `2BEF21B7` | | `6478ee9e8d5cfe3b00f699f7072482210e00c5cc` |
-| Kinka GM flash (1996-01-28) | `2BF65931` | `4ff875e6` | `eb8739cab1807c6c7c51acc7f4a3afc1f9c6ddbb` |
+| ROM | Apple checksum (first 4 bytes) | CRC32 | MD5 | SHA-1 |
+|---|---|---|---|---|
+| Kinka 1.3 (1996-09-20, recommended) | `3E6B3EE4` | `87a1337d` | `a52528e9ce8c35df485ebaa8000bfc93` | `8e512af6e34dd823f3defec77d43ecbff1ecad54` |
+| Kinka 1.2 (1996-06-28) | `3E10E14C` | `4fead4b3` | `72c40c1af23a664eb778cc09b65d646e` | `3fa02e9b0fa702ac6e02edc08911eac8b50e2d1f` |
+| Kinka 1.0 | `2BEF21B7` | `29f06528` | `d0eb08a7375b7fff78f5e14574364ac4` | `6478ee9e8d5cfe3b00f699f7072482210e00c5cc` |
+| Kinka GM flash (1996-01-28) | `2BF65931` | `4ff875e6` | `318e40f6a1f47925876eb64cc18c9ede` | `eb8739cab1807c6c7c51acc7f4a3afc1f9c6ddbb` |
 
 Each is exactly 4,194,304 bytes (4 MB). The Apple checksum is the file's
-first four bytes, which a hex viewer shows. MAME has Kinka 1.0 as four 1 MB
-chip dumps, so it has no CRC32 for the joined file.
+first four bytes, which a hex viewer shows. The CRC32s and SHA-1s match
+MAME's Pippin driver (MAME has Kinka 1.0 as four 1 MB chip dumps; the CRC32
+here is the joined 4 MB file's).
 
 To check a ROM on Windows (PowerShell):
 
@@ -56,7 +56,8 @@ To check a ROM on Windows (PowerShell):
 Get-FileHash boot.rom -Algorithm SHA1
 ```
 
-On Linux: `sha1sum boot.rom`. On macOS: `shasum boot.rom`.
+On Linux: `sha1sum boot.rom` or `md5sum boot.rom`. On macOS:
+`shasum boot.rom` or `md5 boot.rom`.
 
 ## Installation
 
